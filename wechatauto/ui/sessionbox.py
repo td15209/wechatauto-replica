@@ -4,7 +4,7 @@ from wechatauto.param import (
     WxParam,
     WxResponse,
 )
-from wechatauto.languages import MENU_OPTIONS, get_lang
+from wechatauto.languages import MENU_OPTIONS, get_lang, ui
 from wechatauto.ui.component import Menu
 from wechatauto.utils.win32 import SetClipboardText
 from wechatauto.logger import wxlog
@@ -28,7 +28,7 @@ class SessionBox:
     def init(self):
         self.searchbox = self.control.GroupControl(ClassName="mmui::XSearchField").EditControl()
         self.session_list = self.control.GroupControl(ClassName="mmui::ChatSessionList").\
-            ListControl(ClassName="mmui::XTableView", Name="会话")
+            ListControl(ClassName="mmui::XTableView", Name=ui("sessions"))
         self.search_content = self.parent.control.WindowControl(ClassName="mmui::SearchContentPopover")
 
     def roll_up(self, n: int = 5):
@@ -85,14 +85,14 @@ class SessionBox:
                         search_result_item.Click()
                         return keywords
                     elif (
-                        ' 微信号: ' in text
-                        and (split := text.split(' 微信号: '))[-1].lower() == keywords.lower()
+                        ui("search_id_prefix") in text
+                        and (split := text.split(ui("search_id_prefix")))[-1].lower() == keywords.lower()
                     ):
                         search_result_item.Click()
                         return split[0]
                     elif (
-                        ' 昵称: ' in text
-                        and (split := text.split(' 昵称: '))[-1].lower() == keywords.lower()
+                        ui("search_nickname_prefix") in text
+                        and (split := text.split(ui("search_nickname_prefix")))[-1].lower() == keywords.lower()
                     ):
                         search_result_item.Click()
                         return split[0]
@@ -162,7 +162,7 @@ class SessionElement:
     def unread_count(self) -> int:
         """未读消息数量"""
 
-        unread_pattern = re.compile(r'\[(\d+)条\]')
+        unread_pattern = ui("unread_count")
         for text in self.texts:
             if match := unread_pattern.search(text):
                 return int(match.group(1))

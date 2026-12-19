@@ -27,3 +27,4 @@ Windows-only automation library for the **WeChat 4.x desktop client** (not web).
 - `guia.py` layout uses proportional `*_RATIO` constants in `_update_layout()` — never hardcode pixel offsets; when OCR breaks after a WeChat/DPI change, fix the ratios or re-run calibration, not the coords.
 - The decrypted-DB cache is `db.STAMP_VERSION`-gated: if you change WAL-merge or decryption logic, bump `STAMP_VERSION` and invalidate the cache, or stale caches cause `database disk image is malformed` infinite-loop bugs.
 - Version is kept in sync in three places: `pyproject.toml` `project.version`, `wechatauto/__init__.py` `__version__`, and the README/`README_pypi.md` headers (changelog is maintained inside the READMEs).
+- 默认支持的微信为简体中文界面，我当前微信为英文界面。在保留原简中的同时，按需增加英文界面关键词。

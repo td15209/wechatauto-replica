@@ -2,6 +2,7 @@ from wechatauto.utils.tools import (
     detect_message_direction
 )
 from wechatauto import uia
+from wechatauto.languages import MESSAGES, get_lang, ui
 from .mattr import (
     SystemMessage,
     FriendMessage,
@@ -85,7 +86,7 @@ def parse_msg_type(
             return getattr(msgtype, f'{attr}{prefix_result}')(control, parent, additonal_attr)
 
         # 图片消息处理
-        if msg_text == '图片':
+        if msg_text == ui("image"):
             return getattr(msgtype, f'{attr}ImageMessage')(control, parent, additonal_attr)
 
         # 如果都不匹配，归类为其他消息
@@ -110,26 +111,26 @@ def _classify_by_classname(classname: str) -> str:
 
 
 def _classify_by_name_prefix(name: str) -> str:
-    if name.startswith("[动画表情]") or name.startswith("[动画表情"):
+    if name.startswith(get_lang(MESSAGES, "[动画表情]").rstrip("]")):
         return "EmojiMessage"
 
-    if name.startswith("[链接]"):
+    if name.startswith(get_lang(MESSAGES, "[链接]")):
         return "LinkMessage"
 
-    elif name.startswith("位置"):
+    elif name.startswith(ui("location")):
         return "LocationMessage"
 
-    elif name.startswith("文件\n"):
+    elif name.startswith(ui("file") + "\n"):
         return "FileMessage"
 
-    elif name.startswith("视频"):
+    elif name.startswith(ui("video")):
         return "VideoMessage"
 
     return ""
 
 
 def _is_quote_message(name: str) -> bool:
-    quote_pattern = r'^(.*?)\s*\n引用\s+(.+?)\s+的消息\s*:\s*(.*)$'
+    quote_pattern = ui("quote_pattern")
     return bool(re.search(quote_pattern, name, re.DOTALL))
 
 

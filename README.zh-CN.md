@@ -61,6 +61,20 @@ wechatauto 朋友圈 --me              # 看自己发的朋友圈
 
 ---
 
+## 微信界面语言
+
+默认在 UIA 驱动就绪后识别微信导航栏、搜索框等固定界面文案，自动加载对应语言配置。也可直接指定。
+
+```python
+from wechatauto import WeChat, WxParam
+
+wx = WeChat(language="en")  # 英文界面
+# 或在创建驱动之前设置 WxParam.LANGUAGE = "en"
+# auto（默认自动识别）、cn（简体）、cn_t（繁体）、en（英文）
+```
+
+语言设置在同一 Python 进程内生效，`Chat`、`WeChatGUI`、`WeChatUIA` 均支持 `language` 参数。自动识别失败时默认使用简体中文，可通过 `wx.language` 查看当前生效语言。消息对象仍使用 username，例如 `filehelper` 或 `wxid_*`。
+
 ## 显式绑定独立窗口
 
 `WeChatGUI(hwnd=chat_hwnd)`、`WeChatUIA(hwnd=chat_hwnd)` 支持已物化 UIA 树的
@@ -1102,7 +1116,7 @@ quick_send('你好', '文件传输助手', verify=True)
 quick_send_file(r'D:\资料\报告.pdf', '文件传输助手')
 ```
 
-> 注意：OCR 需要系统语言包含中文（`Windows.Media.Ocr`）。
+> 注意：OCR 需要系统安装相应语言的 Windows 识别器（`Windows.Media.Ocr`），英文界面优先使用英文识别器。
 
 ---
 

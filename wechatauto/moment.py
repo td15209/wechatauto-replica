@@ -31,7 +31,7 @@ from PIL import Image
 
 from wechatauto import uia
 from wechatauto import rhythm
-from wechatauto.languages import MOMENTS, get_lang
+from wechatauto.languages import MOMENTS, UI_PROFILES, get_lang, ui
 from wechatauto.logger import wxlog
 from wechatauto.param import WxResponse
 from wechatauto.ui.base import BaseUISubWnd
@@ -136,23 +136,9 @@ def _is_time_line(text: str) -> bool:
 
     if not text:
         return False
-    patterns = [
-        r"\d{4}年\d{1,2}月\d{1,2}日",
-        r"\d{2}-\d{2}",
-        r"\d{1,2}:\d{2}",
-        r"昨[天日]",
-        r"星期[一二三四五六日天]",
-    ]
-    return any(re.search(pattern, text) for pattern in patterns)
-
-
-_REL_TIME_PATTERNS = [
-    r"刚刚",
-    r"\d+\s*分钟前",
-    r"\d+\s*小时前",
-    r"\d+\s*天前",
-    r"昨天",
-]
+    patterns = (*ui('relative_times'), *ui('absolute_times'),
+                r"\d{2}-\d{2}", r"\d{1,2}:\d{2}")
+    return any(re.search(pattern, text, re.I) for pattern in patterns)
 
 
 def _find_time_tail(text: str) -> Optional[re.Match]:
@@ -163,15 +149,11 @@ def _find_time_tail(text: str) -> Optional[re.Match]:
     """
     if not text:
         return None
-    patterns = _REL_TIME_PATTERNS + [
-        r"\d{4}年\d{1,2}月\d{1,2}日",
-        r"\d{1,2}月\d{1,2}日",
-        r"\d{2}-\d{2}",
-        r"\d{1,2}:\d{2}",
-    ]
+    patterns = (*ui('relative_times'), *ui('absolute_times'),
+                r"\d{2}-\d{2}", r"\d{1,2}:\d{2}")
     found: Optional[re.Match] = None
     for pat in patterns:
-        for m in re.finditer(pat, text):
+        for m in re.finditer(pat, text, re.I):
             if found is None or m.start() > found.start():
                 found = m
     return found
@@ -194,7 +176,7 @@ def _is_layout_decoration_cell(class_name: str, name: str) -> bool:
         return True
     if name in {_lang(MOMENTS, '评论'), _lang(MOMENTS, '评论区')}:
         return True
-    if re.match(r'^(余下|餘下|Remaining)\s*\d+', name):
+    if re.match(ui('remaining'), name, re.I):
         return True
     return False
 
@@ -205,10 +187,11 @@ def _split_like_names(text: str) -> List[str]:
     if not text:
         return []
 
-    like_prefix = _lang(MOMENTS, '赞')
     text = text.strip()
-    if text.startswith(like_prefix):
-        text = text[len(like_prefix):].lstrip('：: ')
+    for like_prefix in (ui('likes'), _lang(MOMENTS, '赞')):
+        if text.startswith(like_prefix):
+            text = text[len(like_prefix):].lstrip('：: ')
+            break
 
     sep = _lang(MOMENTS, '分隔符_点赞')
     if sep:
@@ -235,7 +218,10 @@ class MomentComment:
         content = text
 
         # 格式示例："张三 回复 李四：你好" 或 "张三: 哈喽"
-        match = re.match(r'^(?P<author>[^：:]+?)\s*(?:回复\s*(?P<reply>[^：:]+?)\s*)?[：:](?P<content>.*)$', text)
+        reply = ui('comment_reply')
+        match = re.match(r'^(?P<author>[^：:]+?)\s*(?:' + reply +
+                         r'\s*(?P<reply>[^：:]+?)\s*)?[：:](?P<content>.*)$',
+                         text, re.I)
         if match:
             author = match.group('author').strip()
             reply_to = match.group('reply')
@@ -366,7 +352,7 @@ class MomentItem(BaseUISubWnd):
         # 排除装饰性 cell（评论区 / 余下N条）
         if s in {_lang(MOMENTS, '评论'), _lang(MOMENTS, '评论区')}:
             return False
-        if re.match(r'^(余下|餘下|Remaining)', s):
+        if re.match(ui('remaining'), s, re.I):
             return False
 
         # 广告标记：可能出现在行首（广告 cell）或正文后
@@ -389,7 +375,7 @@ class MomentItem(BaseUISubWnd):
             s = s[:mm.start()] + s[mm.end():]
 
         # 视频标记（中文硬编码，与微信 UI 一致）
-        mv = re.search(r'视频', s)
+        mv = re.search(re.escape(ui('video')), s)
         if mv:
             s = s[:mv.start()] + s[mv.end():]
 
@@ -1709,7 +1695,7 @@ class Moment:
         一次，所以先按取消文案找，找不到再点「赞」。
         """
         rhythm.gate('like')
-        names = ([_lang(MOMENTS, '取消'), _lang(MOMENTS, '赞')] if cancel
+        names = ([ui('unlike'), _lang(MOMENTS, '取消'), _lang(MOMENTS, '赞')] if cancel
                  else [_lang(MOMENTS, '赞')])
         for nm in names:
             if self._click_float_button(nm, timeout=2.5):
@@ -2080,7 +2066,7 @@ class Moment:
             try:
                 from PIL import ImageGrab
                 from wechatauto.guia import ScreenOCR
-                lines = ScreenOCR.recognize(ImageGrab.grab(bbox=box))
+                lines = ScreenOCR.recognize(ImageGrab.grab(bbox=box, all_screens=True))
             except Exception as e:
                 wxlog.debug(f'评论区 OCR 失败：{e}')
                 return None
@@ -2417,7 +2403,7 @@ class Moment:
             # 2) 已到位，截图 OCR 匹配目标评论
             try:
                 from PIL import ImageGrab
-                img = ImageGrab.grab(bbox=(left, top, right, bottom))
+                img = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
             except Exception as e:
                 return WxResponse.failure(f'截图失败：{e}')
             from wechatauto.guia import ScreenOCR
@@ -2560,7 +2546,7 @@ class Moment:
             wxlog.debug(f'展开评论区失败：{e}')
             return False
 
-    _MOMENT_CELL_EXCLUDE = re.compile(r'^\s*余下\s*\d*\s*条\s*$')
+    _MOMENT_CELL_EXCLUDE = re.compile(UI_PROFILES['cn']['remaining'])
 
     @staticmethod
     def _is_moment_cell_name(name: str) -> bool:
@@ -2572,9 +2558,9 @@ class Moment:
         if not name:
             return False
         n = name.strip()
-        if not n or n == '评论区':
+        if not n or n == ui('comments'):
             return False
-        if '评论' in n or Moment._MOMENT_CELL_EXCLUDE.match(n):
+        if ui('comment') in n or re.match(ui('remaining'), n, re.I):
             return False
         return True
 
@@ -2765,9 +2751,9 @@ class Moment:
             t = (text or '').replace(' ', '')
             if not t:
                 continue
-            if t in ('发送', '回复', '赞', '点赞', '取消'):
+            if t in {ui(key) for key in ('send', 'reply', 'like', 'likes', 'cancel', 'unlike')}:
                 continue
-            if t.startswith('回复') or len(t) < 4:
+            if t.startswith(ui('reply')) or len(t) < 4:
                 continue
             author, sep, rest = t.partition('：')
             if not sep:
@@ -2805,7 +2791,7 @@ class MomentActionMenu(BaseUISubWnd):
                     children = []
                 for child in children:
                     name = getattr(child, 'Name', '')
-                    if name in {_lang(MOMENTS, '赞'), _lang(MOMENTS, '取消'), _lang(MOMENTS, '评论')}:
+                    if name in {_lang(MOMENTS, '赞'), _lang(MOMENTS, '取消'), _lang(MOMENTS, '评论'), ui('unlike')}:
                         return win
             time.sleep(0.05)
         return None
@@ -2838,7 +2824,7 @@ class MomentActionMenu(BaseUISubWnd):
     def like(self, cancel: bool = False) -> WxResponse:
         target_names = [_lang(MOMENTS, '赞')]
         if cancel:
-            target_names.insert(0, _lang(MOMENTS, '取消'))
+            target_names[:0] = [ui('unlike'), _lang(MOMENTS, '取消')]
 
         button = self._find_button(target_names)
         if not button:

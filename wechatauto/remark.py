@@ -35,23 +35,24 @@ from typing import Dict, List, Optional
 from wechatauto.labels import (LabelOps, VK_CONTROL, VK_V,
                                _press, _result, _USER32)
 from wechatauto.logger import wxlog
+from wechatauto.languages import UI_PROFILES, ui, ui_names
 
-MAIN_TITLE = "微信"
+MAIN_TITLE = UI_PROFILES["cn"]["main_title"]
 CONTACT_ITEM_CLS = "mmui::ContactsCellItemView"
 # 通讯录页左栏只渲染可见的十几行（虚拟化），要找的人多半不在里面——所以滚动枚举，
 # 不用搜索框：实测搜出来点结果是「打开会话」而不是资料页，还会改掉用户当前会话。
 CONTACT_LIST_CLS = "mmui::StickyHeaderRecyclerListView"   # aid=primary_table_.contact_list
 PROFILE_CLS = "mmui::ProfileView"
-MORE_BTN_NAME = "更多"
+MORE_BTN_NAME = UI_PROFILES["cn"]["more"]
 MENU_CLS = "mmui::XMenu"
 MENU_ITEM_CLS = "mmui::XMenuView"
-MENU_SET_REMARK = "设置备注和标签"
-EDIT_TITLE = "设置备注和标签"
+MENU_SET_REMARK = UI_PROFILES["cn"]["set_remark"]
+EDIT_TITLE = UI_PROFILES["cn"]["set_remark"]
 REMARK_EDIT_CLS = "mmui::XLineEdit"
-REMARK_EDIT_NAME = "修改备注名"
+REMARK_EDIT_NAME = UI_PROFILES["cn"]["remark_edit"]
 REMARK_FIELD_CLS = "mmui::XLineField"
-BTN_DONE = "完成"
-BTN_CANCEL = "取消"
+BTN_DONE = UI_PROFILES["cn"]["done"]
+BTN_CANCEL = UI_PROFILES["cn"]["cancel"]
 
 VK_A, VK_DELETE = 0x41, 0x2E
 WM_CLOSE = 0x0010
@@ -164,7 +165,7 @@ class RemarkOps(LabelOps):
         self._rewind_contacts(win)
         prev = None
         for _ in range(max(1, int(max_screens))):
-            _h, win = self._root(MAIN_TITLE)
+            _h, win = self._root(ui("main_title"))
             if win is None:
                 return None
             row = self._row_named(win, who)
@@ -199,10 +200,10 @@ class RemarkOps(LabelOps):
             return False
         # 「返回」是 profile_view 那层容器的直接子，不在 ProfileView 子树里，
         # 所以按整窗找、精确匹配（别用包含匹配，主窗里还有别的带「返回」字样的东西）。
-        back = self._find(win, ("返回",), contains=False)
+        back = self._find(win, ui_names("back"), contains=False)
         if back is None:
             return False
-        r = self._click_owned(back, self._root(MAIN_TITLE)[0])
+        r = self._click_owned(back, self._root(ui("main_title"))[0])
         time.sleep(0.8)
         return bool(r.get("ok"))
 
@@ -217,20 +218,20 @@ class RemarkOps(LabelOps):
             self.back_to_chat()                 # 先离开上次的页面
             time.sleep(0.5)
             self.open_contacts_tab()
-            _h, win0 = self._root(MAIN_TITLE)
+            _h, win0 = self._root(ui("main_title"))
             if win0 is None:
                 return _result(False, "no-main-win：主窗没了")
             if self._wait_class(CONTACT_LIST_CLS, root=win0, timeout=2.5) is not None:
                 break
             self._leave_profile(win0)           # 可能停在上次的资料页上
-            _h, win0 = self._root(MAIN_TITLE)
+            _h, win0 = self._root(ui("main_title"))
             if win0 is not None and self._wait_class(CONTACT_LIST_CLS, root=win0,
                                                      timeout=2.5) is not None:
                 break
             if attempt == 3:
                 return _result(False, "no-page：通信录页左侧联系人列表一直没出来",
                                names=self._names(win0)[:16] if win0 else [])
-        hwnd, win = self._root(MAIN_TITLE)
+        hwnd, win = self._root(ui("main_title"))
         if win is None:
             return _result(False, "no-main-win：主窗没了")
         row = self.find_contact_row(win, who)
@@ -244,7 +245,7 @@ class RemarkOps(LabelOps):
         if profile is None:
             return _result(False, "no-profile：点了联系人但资料页没出来",
                            names=self._names(win)[:20])
-        return _result(True, "ok", win=self._root(MAIN_TITLE)[1], profile=profile)
+        return _result(True, "ok", win=self._root(ui("main_title"))[1], profile=profile)
 
     def probe(self, who: Optional[str] = None) -> Dict:
         """只走「资料页 → 更多 → 设置备注和标签」这条路，打开编辑窗后**立刻取消**。
@@ -252,7 +253,7 @@ class RemarkOps(LabelOps):
         界面文案/控件类名随版本漂移时，用它定位断在哪一步。
         """
         steps = []
-        hwnd, win = self._root(MAIN_TITLE)
+        hwnd, win = self._root(ui("main_title"))
         if win is None:
             return _result(False, "no-main-win：主窗没拿到（先确认微信已登录）")
 
@@ -280,7 +281,7 @@ class RemarkOps(LabelOps):
         steps.append(("edit_window", _result(bool(edit_win), "ok" if edit_win else
                                              "no-edit-window：编辑窗没出现")))
         if not edit_win:
-            return _result(False, "no-edit-window：点了「%s」但编辑窗没出现" % MENU_SET_REMARK,
+            return _result(False, "no-edit-window：点了「%s」但编辑窗没出现" % ui("set_remark"),
                            steps=steps, names=self._names(win)[:20])
 
         fields = self._read_edit_window(edit_win)
@@ -323,7 +324,7 @@ class RemarkOps(LabelOps):
 
         edit_hwnd, edit_win = self._wait_edit_window()
         if not edit_win:
-            return _result(False, "no-edit-window：点了「%s」但编辑窗没出现" % MENU_SET_REMARK)
+            return _result(False, "no-edit-window：点了「%s」但编辑窗没出现" % ui("set_remark"))
         try:
             before = self._current_remark(edit_win)
             # 导航途中资料页可能变化；编辑窗显示的旧备注必须仍是所选显示名。
@@ -334,10 +335,10 @@ class RemarkOps(LabelOps):
             if not typed["ok"]:
                 self._close_edit_windows()
                 return typed
-            done = self._find(edit_win, (BTN_DONE,), cls=None, contains=False)
+            done = self._find(edit_win, ui_names("done"), cls=None, contains=False)
             if done is None:
                 self._close_edit_windows()
-                return _result(False, "no-done：编辑窗里找不到「%s」按钮" % BTN_DONE,
+                return _result(False, "no-done：编辑窗里找不到「%s」按钮" % ui("done"),
                                names=self._names(edit_win)[:20])
             click = self._click(self._window_hwnd(edit_win), done, raise_it=False)
             if not click["ok"]:
@@ -366,15 +367,15 @@ class RemarkOps(LabelOps):
         more = None
         for btn in self._rows(profile, "mmui::XButton"):
             try:
-                if MORE_BTN_NAME in (btn.Name or ""):
+                if ui("more") in (btn.Name or ""):
                     more = btn
                     break
             except Exception:
                 continue
         if more is None:
-            return _result(False, "no-more：资料页里没有「%s」按钮" % MORE_BTN_NAME,
+            return _result(False, "no-more：资料页里没有「%s」按钮" % ui("more"),
                            names=self._names(profile)[:20])
-        hwnd, _win = self._root(MAIN_TITLE)
+        hwnd, _win = self._root(ui("main_title"))
         before = {h for h, _ in self._popup_windows()}
         r = self._click(hwnd, more, raise_it=False)
         if not r["ok"]:
@@ -384,12 +385,12 @@ class RemarkOps(LabelOps):
             for h, w in self._popup_windows():
                 if h in before or w is None:
                     continue
-                item = self._find(w, (MENU_SET_REMARK,), cls=MENU_ITEM_CLS, contains=False)
+                item = self._find(w, ui_names("set_remark"), cls=MENU_ITEM_CLS, contains=False)
                 if item is not None:
                     return _result(True, "ok", item=item, menu_hwnd=h)
             time.sleep(0.25)
         return _result(False, "no-menu-item：点了「更多」但菜单里没有「%s」"
-                              "（菜单可能挂主窗树里而点在别处）" % MENU_SET_REMARK)
+                              "（菜单可能挂主窗树里而点在别处）" % ui("set_remark"))
 
     def _wait_edit_window(self, timeout: float = 6.0):
         """等编辑窗出现，**并且**等它的输入框渲染出来。
@@ -400,7 +401,7 @@ class RemarkOps(LabelOps):
         deadline = time.time() + timeout
         seen = False
         while time.time() < deadline:
-            for h in _windows_by_title(EDIT_TITLE):
+            for h in (h for title in ui_names("set_remark") for h in _windows_by_title(title)):
                 seen = True
                 try:
                     win = self._control(h)
@@ -428,7 +429,7 @@ class RemarkOps(LabelOps):
             "remark_edit": bool(edit),
             "remark_edit_name": (getattr(edit, "Name", "") or "") if edit else "",
             "current": (getattr(field, "Name", "") or "") if field else "",
-            "buttons": [n for n in self._names(edit_win) if n in (BTN_DONE, BTN_CANCEL)],
+            "buttons": [n for n in self._names(edit_win) if n in (ui("done"), ui("cancel"))],
         }
 
     def _current_remark(self, edit_win) -> str:
@@ -482,7 +483,7 @@ class RemarkOps(LabelOps):
         if _USER32 is None:
             return
         user32 = ctypes.windll.user32
-        for h in _windows_by_title(EDIT_TITLE):
+        for h in (h for title in ui_names("set_remark") for h in _windows_by_title(title)):
             user32.PostMessageW(h, WM_CLOSE, 0, 0)
 
     def _username_of(self, who: str) -> Optional[str]:

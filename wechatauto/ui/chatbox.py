@@ -12,6 +12,7 @@ from wechatauto.ui.component import (
     Menu
 )
 from wechatauto.logger import wxlog
+from wechatauto.languages import WECHAT_CHAT_BOX, get_lang, ui
 from .base import (
     BaseUISubWnd
 )
@@ -39,7 +40,7 @@ class ChatBox(BaseUISubWnd):
         self.init()
 
     def _lang(self, text: str):
-        return text
+        return get_lang(WECHAT_CHAT_BOX, text)
 
     @property
     def id(self):
@@ -93,7 +94,7 @@ class ChatBox(BaseUISubWnd):
                     chat_info['chat_type'] = 'group'
                 elif aid == 'company':
                     chat_info['chat_type'] = 'service'
-            if chat_info_control.ButtonControl(Name="公众号主页").Exists(0):
+            if chat_info_control.ButtonControl(Name=ui("official_home")).Exists(0):
                 chat_info['chat_type'] = 'official'
         return chat_info
 
@@ -104,7 +105,7 @@ class ChatBox(BaseUISubWnd):
     def init(self):
         self.msgbox = self.control.GroupControl(ClassName="mmui::MessageView").ListControl()
         self.editbox = self.control.EditControl(ClassName="mmui::ChatInputField")
-        self.sendbtn = self.control.ButtonControl(Name=self._lang('发送(S)'))
+        self.sendbtn = self.control.ButtonControl(Name=ui("send_shortcut"))
         self.tools = self.control.ToolBarControl()
         self._empty = False
         if (cid := self.id) and cid not in USED_MSG_IDS:

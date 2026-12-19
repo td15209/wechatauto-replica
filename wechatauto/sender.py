@@ -16,6 +16,7 @@ import time
 from ctypes import wintypes
 
 from wechatauto import rhythm
+from wechatauto.languages import MAIN_TITLE_HINTS
 
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -157,7 +158,11 @@ def find_main_window():
     hwnd = _user32.FindWindowW(MAIN_WND_CLASS, None)
     if hwnd:
         return hwnd
-    return _user32.FindWindowW(None, "微信") or None
+    for title in MAIN_TITLE_HINTS:
+        hwnd = _user32.FindWindowW(None, title)
+        if hwnd:
+            return hwnd
+    return None
 
 
 def window_rect(hwnd):

@@ -182,6 +182,20 @@ Runnable demo: `python -m wechatauto.demo_moments_interact [--like N | --unlike 
 > click / paste / send. Layout varies across versions and it is not
 > production-grade — use it only on a test account to validate the pipeline.
 
+## WeChat interface language
+
+The driver detects the interface language from WeChat's navigation and search controls when UIA becomes available. You can also specify it explicitly.
+
+```python
+from wechatauto import WeChat, WxParam
+
+wx = WeChat(language="en")  # English interface
+# Or set WxParam.LANGUAGE = "en" before creating any driver.
+# "auto" (default), "cn" (Simplified Chinese), "cn_t" (Traditional Chinese), "en"
+```
+
+The setting applies to all drivers in the Python process, including `Chat`, `WeChatGUI` and `WeChatUIA`. In automatic mode, if detection is unavailable, the fallback is Simplified Chinese. The current effective language is available as `wx.language`. Message targets still use account usernames such as `filehelper` and `wxid_*`.
+
 ## Explicit standalone windows
 
 `WeChatGUI(hwnd=chat_hwnd)` and `WeChatUIA(hwnd=chat_hwnd)` also accept a

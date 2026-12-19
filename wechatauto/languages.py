@@ -1,280 +1,987 @@
-"""微信界面文案的多语言配置表。
+"""微信界面文案按语言分组配置。
 
-每一项均为 ``{键: {'cn': ..., 'cn_t': ..., 'en': ...}}`` 结构，
-通过 :func:`get_lang` 依据 :attr:`wechatauto.param.WxParam.LANGUAGE`
-取值，未命中时回退到简体中文，再回退到键本身。
+驱动使用 :func:`ui` 读取当前语言的文案、候选名称和正则。
+旧版 UI 的字典仍可通过 :func:`get_lang` 读取。
 """
 
+import re
+
 from wechatauto.param import WxParam
+
+from .logger import wxlog
 
 
 def get_lang(table: dict, key: str) -> str:
     item = table.get(key)
     if not isinstance(item, dict):
         return key
-    text = item.get(getattr(WxParam, 'LANGUAGE', 'cn'))
+    text = item.get(current_language())
     if text:
         return text
     text = item.get('cn')
     return text if text else key
 
 
-WECHAT_MAIN = {
-    '新的朋友': {'cn': '新的朋友', 'cn_t': '', 'en': ''},
-    '添加朋友': {'cn': '添加朋友', 'cn_t': '', 'en': ''},
-    '搜索结果': {'cn': '搜索：', 'cn_t': '', 'en': ''},
-    '发起群聊': {'cn': '发起群聊', 'cn_t': '', 'en': ''},
-    '找不到相关账号或内容': {'cn': '找不到相关账号或内容', 'cn_t': '', 'en': ''},
-}
-
-WECHAT_NAVIGATION_BOX = {
-    '聊天': {'cn': '聊天', 'cn_t': '聊天', 'en': 'Chats'},
-    '通讯录': {'cn': '通讯录', 'cn_t': '通訊錄', 'en': 'Contacts'},
-    '收藏': {'cn': '收藏', 'cn_t': '收藏', 'en': 'Favorites'},
-    '聊天文件': {'cn': '聊天文件', 'cn_t': '聊天文件', 'en': 'Files'},
-    '朋友圈': {'cn': '朋友圈', 'cn_t': '朋友圈', 'en': 'Moments'},
-    '搜一搜': {'cn': '搜一搜', 'cn_t': '搜一搜', 'en': 'Search'},
-    '视频号': {'cn': '视频号', 'cn_t': '視頻號', 'en': 'Channels'},
-    '看一看': {'cn': '看一看', 'cn_t': '看一看', 'en': 'Top Stories'},
-    '小程序面板': {'cn': '小程序面板', 'cn_t': '小程序面板', 'en': 'Mini Programs'},
-    '手机': {'cn': '手机', 'cn_t': '手機', 'en': 'Phone'},
-    '设置及其他': {'cn': '设置及其他', 'cn_t': '設置及其他', 'en': 'Settings'},
-    '更多': {'cn': '更多', 'cn_t': '更多', 'en': 'More'},
-}
-
-WECHAT_CHAT_BOX = {
-    '查看更多消息': {'cn': '查看更多消息', 'cn_t': '', 'en': ''},
-    '消息': {'cn': '消息', 'cn_t': '', 'en': ''},
-    '表情': {'cn': '表情(Alt+E)', 'cn_t': '', 'en': ''},
-    '发送文件': {'cn': '发送文件', 'cn_t': '', 'en': ''},
-    '截图': {'cn': '截图', 'cn_t': '', 'en': ''},
-    '聊天记录': {'cn': '聊天记录', 'cn_t': '', 'en': ''},
-    '语音聊天': {'cn': '语音聊天', 'cn_t': '', 'en': ''},
-    '视频聊天': {'cn': '视频聊天', 'cn_t': '', 'en': ''},
-    '聊天信息': {'cn': '聊天信息', 'cn_t': '', 'en': ''},
-    '发送': {'cn': '发送(S)', 'cn_t': '', 'en': ''},
-    '置顶': {'cn': '置顶', 'cn_t': '', 'en': ''},
-    '最小化': {'cn': '最小化', 'cn_t': '', 'en': ''},
-    '最大化': {'cn': '最大化', 'cn_t': '', 'en': ''},
-    '关闭': {'cn': '关闭', 'cn_t': '', 'en': ''},
-    '多选': {'cn': '多选', 'cn_t': '', 'en': ''},
-    '以下为新消息': {'cn': '以下为新消息', 'cn_t': '', 'en': ''},
-    're_新消息按钮': {'cn': r'.*?条新消息', 'cn_t': '', 'en': ''},
-}
-
-WECHAT_SESSION_BOX = {
-    # 聊天页面
-    '聊天记录': {'cn': '聊天记录', 'cn_t': '', 'en': ''},
-    '会话': {'cn': '会话', 'cn_t': '', 'en': ''},
-    '已置顶': {'cn': '已置顶', 'cn_t': '', 'en': ''},
-    '文件传输助手': {'cn': '文件传输助手', 'cn_t': '', 'en': ''},
-    '折叠的群聊': {'cn': '折叠的群聊', 'cn_t': '', 'en': ''},
-    '折叠置顶聊天': {'cn': '折叠置顶聊天', 'cn_t': '', 'en': ''},
-    '发起群聊': {'cn': '发起群聊', 'cn_t': '', 'en': ''},
-    '搜索': {'cn': '搜索', 'cn_t': '', 'en': ''},
-    're_条数': {'cn': r'\[\d+条\]', 'cn_t': '', 'en': ''},
-    're_置顶聊天': {'cn': r'.*?个置顶聊天', 'cn_t': '', 'en': ''},
-
-    # 联系人页面
-    '添加朋友': {'cn': '添加朋友', 'cn_t': '', 'en': ''},
-    '联系人': {'cn': '联系人', 'cn_t': '', 'en': ''},
-    '通讯录管理': {'cn': '通讯录管理', 'cn_t': '', 'en': ''},
-    '新的朋友': {'cn': '新的朋友', 'cn_t': '', 'en': ''},
-    '公众号': {'cn': '公众号', 'cn_t': '', 'en': ''},
-    '企业号': {'cn': '企业号', 'cn_t': '', 'en': ''},
-    '群聊': {'cn': '群聊', 'cn_t': '', 'en': ''},
-
-    # 收藏页面
-    '分类': {'cn': '分类', 'cn_t': '', 'en': ''},
-    '新建笔记': {'cn': '新建笔记', 'cn_t': '', 'en': ''},
-    '全部收藏': {'cn': '全部收藏', 'cn_t': '', 'en': ''},
-    '最近使用': {'cn': '最近使用', 'cn_t': '', 'en': ''},
-    '链接': {'cn': '链接', 'cn_t': '', 'en': ''},
-    '图片与视频': {'cn': '图片与视频', 'cn_t': '', 'en': ''},
-    '笔记': {'cn': '笔记', 'cn_t': '', 'en': ''},
-    '文件': {'cn': '文件', 'cn_t': '', 'en': ''},
-    '分割线': {'cn': '分割线', 'cn_t': '', 'en': ''},
-    '展开标签': {'cn': '展开标签', 'cn_t': '', 'en': ''},
-    '折叠标签': {'cn': '折叠标签', 'cn_t': '', 'en': ''},
-    '标签': {'cn': '标签', 'cn_t': '', 'en': ''},
-}
-
-MESSAGES = {
-    '[图片]': {'cn': '[图片]', 'cn_t': '', 'en': ''},
-    '[视频]': {'cn': '[视频]', 'cn_t': '', 'en': ''},
-    '[语音]': {'cn': '[语音]', 'cn_t': '', 'en': ''},
-    '[音乐]': {'cn': '[音乐]', 'cn_t': '', 'en': ''},
-    '[位置]': {'cn': '[位置]', 'cn_t': '', 'en': ''},
-    '[链接]': {'cn': '[链接]', 'cn_t': '', 'en': ''},
-    '[文件]': {'cn': '[文件]', 'cn_t': '', 'en': ''},
-    '[名片]': {'cn': '[名片]', 'cn_t': '', 'en': ''},
-    '[笔记]': {'cn': '[笔记]', 'cn_t': '', 'en': ''},
-    '[视频号]': {'cn': '[视频号]', 'cn_t': '', 'en': ''},
-    '[动画表情]': {'cn': '[动画表情]', 'cn_t': '', 'en': ''},
-    '[聊天记录]': {'cn': '[聊天记录]', 'cn_t': '', 'en': ''},
-    '微信转账': {'cn': '微信转账', 'cn_t': '', 'en': ''},
-    '接收中': {'cn': '接收中', 'cn_t': '', 'en': ''},
-    're_语音': {'cn': r'^\[语音\]\d+秒(,未播放)?$', 'cn_t': '', 'en': ''},
-    're_引用消息': {'cn': r'(^.+)\n引用.*?的消息 : (.+$)', 'cn_t': '', 'en': ''},
-    're_拍一拍': {'cn': r'^.+拍了拍.+$', 'cn_t': '', 'en': ''},
-}
-
-MENU_OPTIONS = {
-    # session
-    '置顶': {'cn': '置顶', 'cn_t': '置頂', 'en': 'Pin'},
-    '取消置顶': {'cn': '取消置顶', 'cn_t': '取消置頂', 'en': 'Unpin'},
-    '标为未读': {'cn': '标为未读', 'cn_t': '標為未讀', 'en': 'Mark as unread'},
-    '消息免打扰': {'cn': '消息免打扰', 'cn_t': '消息免打擾', 'en': 'Mute'},
-    '在独立窗口打开': {'cn': '在独立窗口打开', 'cn_t': '在獨立窗口打開', 'en': 'Open in separate window'},
-    '不显示聊天': {'cn': '不显示聊天', 'cn_t': '不顯示聊天', 'en': 'Hide chat'},
-    '删除聊天': {'cn': '删除聊天', 'cn_t': '刪除聊天', 'en': 'Delete chat'},
-
-    # msg
-    '撤回': {'cn': '撤回', 'cn_t': '撤回', 'en': 'Recall'},
-    '复制': {'cn': '复制', 'cn_t': '複製', 'en': 'Copy'},
-    '放大阅读': {'cn': '放大阅读', 'cn_t': '放大閱讀', 'en': 'Enlarge'},
-    '翻译': {'cn': '翻译', 'cn_t': '翻譯', 'en': 'Translate'},
-    '转发': {'cn': '转发...', 'cn_t': '轉發...', 'en': 'Forward...'},
-    '收藏': {'cn': '收藏', 'cn_t': '收藏', 'en': 'Favorite'},
-    '多选': {'cn': '多选', 'cn_t': '多選', 'en': 'Select multiple'},
-    '引用': {'cn': '引用', 'cn_t': '引用', 'en': 'Quote'},
-    '搜一搜': {'cn': '搜一搜', 'cn_t': '搜一搜', 'en': 'Search'},
-    '删除': {'cn': '删除', 'cn_t': '刪除', 'en': 'Delete'},
-    '编辑': {'cn': '编辑', 'cn_t': '編輯', 'en': 'Edit'},
-    '另存为': {'cn': '另存为...', 'cn_t': '另存為...', 'en': 'Save as...'},
-    '语音转文字': {'cn': '语音转文字', 'cn_t': '語音轉文字', 'en': 'Transcribe'},
-    '在文件夹中显示': {'cn': '在文件夹中显示', 'cn_t': '在文件夾中顯示', 'en': 'Show in folder'},
-
-    # edit
-    '剪切': {'cn': '剪切', 'cn_t': '剪切', 'en': 'Cut'},
-    '粘贴': {'cn': '粘贴', 'cn_t': '粘貼', 'en': 'Paste'},
-}
-
-MOMENTS = {
-    '朋友圈': {'cn': '朋友圈', 'cn_t': '朋友圈', 'en': 'Moments'},
-    '刷新': {'cn': '刷新', 'cn_t': '刷新', 'en': 'Refresh'},
-    '评论': {'cn': '评论', 'cn_t': '評論', 'en': 'Comment'},
-    '评论区': {'cn': '评论区', 'cn_t': '評論區', 'en': 'Comments'},
-    '广告': {'cn': '广告', 'cn_t': '廣告', 'en': 'Advertisement'},
-    '赞': {'cn': '赞', 'cn_t': '讚', 'en': 'Like'},
-    '取消': {'cn': '取消', 'cn_t': '取消', 'en': 'Cancel'},
-    '发送': {'cn': '发送', 'cn_t': '發送', 'en': 'Send'},
-    '分隔符_点赞': {'cn': '，', 'cn_t': '，', 'en': ', '},
-    're_图片数': {'cn': r'包含\d+张图片', 'cn_t': r'包含\d+張圖片', 'en': r'Contains \d+ photos'},
-}
-
-MOMENT_PRIVACY = {
-    '谁可以看': {'cn': '谁可以看', 'cn_t': '誰可以看', 'en': 'Who can see'},
-    '公开': {'cn': '公开', 'cn_t': '公開', 'en': 'Public'},
-    '所有朋友可见': {'cn': '所有朋友可见', 'cn_t': '所有朋友可見', 'en': 'All friends'},
-    '私密': {'cn': '私密', 'cn_t': '私密', 'en': 'Private'},
-    '仅自己可见': {'cn': '仅自己可见', 'cn_t': '僅自己可見', 'en': 'Only me'},
-    '白名单': {'cn': '谁可以看', 'cn_t': '誰可以看', 'en': 'Selected friends'},
-    '黑名单': {'cn': '不给谁看', 'cn_t': '不給誰看', 'en': 'Exclude friends'},
-    '完成': {'cn': '完成', 'cn_t': '完成', 'en': 'Done'},
-    '确定': {'cn': '确定', 'cn_t': '確定', 'en': 'OK'},
-    '取消': {'cn': '取消', 'cn_t': '取消', 'en': 'Cancel'},
-}
-
-IMAGE_WINDOW = {
-    '上一张': {'cn': '上一张', 'cn_t': '上一張', 'en': 'Previous'},
-    '下一张': {'cn': '下一张', 'cn_t': '下一張', 'en': 'Next'},
-    '预览': {'cn': '预览', 'cn_t': '預覽', 'en': 'Preview'},
-    '放大': {'cn': '放大', 'cn_t': '放大', 'en': 'Zoom'},
-    '缩小': {'cn': '缩小', 'cn_t': '縮小', 'en': 'Shrink'},
-    '图片原始大小': {'cn': '图片原始大小', 'cn_t': '圖片原始大小', 'en': 'Original size'},
-    '旋转': {'cn': '旋转', 'cn_t': '旋轉', 'en': 'Rotate'},
-    '编辑': {'cn': '编辑', 'cn_t': '編輯', 'en': 'Edit'},
-    '翻译': {'cn': '翻译', 'cn_t': '翻譯', 'en': 'Translate'},
-    '提取文字': {'cn': '提取文字', 'cn_t': '提取文字', 'en': 'Extract text'},
-    '识别图中二维码': {'cn': '识别图中二维码', 'cn_t': '識別圖中QR Code', 'en': 'Extract QR Code'},
-    '另存为': {'cn': '另存为...', 'cn_t': '另存為...', 'en': 'Save as...'},
-    '更多': {'cn': '更多', 'cn_t': '更多', 'en': 'More'},
-    '复制': {'cn': '复制', 'cn_t': '複製', 'en': 'Copy'},
-}
-
-NEW_FRIEND_ELEMENT = {
-    '新的朋友': {'cn': '新的朋友', 'cn_t': '新的朋友', 'en': 'New friends'},
-    '回复': {'cn': '回复', 'cn_t': '回覆', 'en': 'Reply'},
-    '发送': {'cn': '发送', 'cn_t': '發送', 'en': 'Send'},
-    '朋友圈': {'cn': '朋友圈', 'cn_t': '朋友圈', 'en': 'Moments'},
-    '仅聊天': {'cn': '仅聊天', 'cn_t': '僅聊天', 'en': 'Chat only'},
-    '聊天、朋友圈、微信运动等': {
-        'cn': '聊天、朋友圈、微信运动等',
-        'cn_t': '聊天、朋友圈、微信運動等',
-        'en': 'Chats, Moments, WeRun, etc.',
+# 早期 UI 兼容层的界面文案，按语言和控件区域分组。
+LEGACY_PROFILES = {
+    'cn': {
+        'WECHAT_MAIN': {
+            '新的朋友': '新的朋友',
+            '添加朋友': '添加朋友',
+            '搜索结果': '搜索：',
+            '发起群聊': '发起群聊',
+            '找不到相关账号或内容': '找不到相关账号或内容',
+        },
+        'WECHAT_NAVIGATION_BOX': {
+            '聊天': '聊天',
+            '通讯录': '通讯录',
+            '收藏': '收藏',
+            '聊天文件': '聊天文件',
+            '朋友圈': '朋友圈',
+            '搜一搜': '搜一搜',
+            '视频号': '视频号',
+            '看一看': '看一看',
+            '小程序面板': '小程序面板',
+            '手机': '手机',
+            '设置及其他': '设置及其他',
+            '更多': '更多',
+        },
+        'WECHAT_CHAT_BOX': {
+            '查看更多消息': '查看更多消息',
+            '消息': '消息',
+            '表情': '表情(Alt+E)',
+            '发送文件': '发送文件',
+            '截图': '截图',
+            '聊天记录': '聊天记录',
+            '语音聊天': '语音聊天',
+            '视频聊天': '视频聊天',
+            '聊天信息': '聊天信息',
+            '发送': '发送(S)',
+            '置顶': '置顶',
+            '最小化': '最小化',
+            '最大化': '最大化',
+            '关闭': '关闭',
+            '多选': '多选',
+            '以下为新消息': '以下为新消息',
+            're_新消息按钮': '.*?条新消息',
+        },
+        'WECHAT_SESSION_BOX': {
+            '聊天记录': '聊天记录',
+            '会话': '会话',
+            '已置顶': '已置顶',
+            '文件传输助手': '文件传输助手',
+            '折叠的群聊': '折叠的群聊',
+            '折叠置顶聊天': '折叠置顶聊天',
+            '发起群聊': '发起群聊',
+            '搜索': '搜索',
+            're_条数': '\\[\\d+条\\]',
+            're_置顶聊天': '.*?个置顶聊天',
+            '添加朋友': '添加朋友',
+            '联系人': '联系人',
+            '通讯录管理': '通讯录管理',
+            '新的朋友': '新的朋友',
+            '公众号': '公众号',
+            '企业号': '企业号',
+            '群聊': '群聊',
+            '分类': '分类',
+            '新建笔记': '新建笔记',
+            '全部收藏': '全部收藏',
+            '最近使用': '最近使用',
+            '链接': '链接',
+            '图片与视频': '图片与视频',
+            '笔记': '笔记',
+            '文件': '文件',
+            '分割线': '分割线',
+            '展开标签': '展开标签',
+            '折叠标签': '折叠标签',
+            '标签': '标签',
+        },
+        'MESSAGES': {
+            '[图片]': '[图片]',
+            '[视频]': '[视频]',
+            '[语音]': '[语音]',
+            '[音乐]': '[音乐]',
+            '[位置]': '[位置]',
+            '[链接]': '[链接]',
+            '[文件]': '[文件]',
+            '[名片]': '[名片]',
+            '[笔记]': '[笔记]',
+            '[视频号]': '[视频号]',
+            '[动画表情]': '[动画表情]',
+            '[聊天记录]': '[聊天记录]',
+            '微信转账': '微信转账',
+            '接收中': '接收中',
+            're_语音': '^\\[语音\\]\\d+秒(,未播放)?$',
+            're_引用消息': '(^.+)\\n引用.*?的消息 : (.+$)',
+            're_拍一拍': '^.+拍了拍.+$',
+        },
+        'MENU_OPTIONS': {
+            '置顶': '置顶',
+            '取消置顶': '取消置顶',
+            '标为未读': '标为未读',
+            '消息免打扰': '消息免打扰',
+            '在独立窗口打开': '在独立窗口打开',
+            '不显示聊天': '不显示聊天',
+            '删除聊天': '删除聊天',
+            '撤回': '撤回',
+            '复制': '复制',
+            '放大阅读': '放大阅读',
+            '翻译': '翻译',
+            '转发': '转发...',
+            '收藏': '收藏',
+            '多选': '多选',
+            '引用': '引用',
+            '搜一搜': '搜一搜',
+            '删除': '删除',
+            '编辑': '编辑',
+            '另存为': '另存为...',
+            '语音转文字': '语音转文字',
+            '在文件夹中显示': '在文件夹中显示',
+            '剪切': '剪切',
+            '粘贴': '粘贴',
+        },
+        'MOMENTS': {
+            '朋友圈': '朋友圈',
+            '刷新': '刷新',
+            '评论': '评论',
+            '评论区': '评论区',
+            '广告': '广告',
+            '赞': '赞',
+            '取消': '取消',
+            '发送': '发送',
+            '分隔符_点赞': '，',
+            're_图片数': '包含\\d+张图片',
+        },
+        'MOMENT_PRIVACY': {
+            '谁可以看': '谁可以看',
+            '公开': '公开',
+            '所有朋友可见': '所有朋友可见',
+            '私密': '私密',
+            '仅自己可见': '仅自己可见',
+            '白名单': '谁可以看',
+            '黑名单': '不给谁看',
+            '完成': '完成',
+            '确定': '确定',
+            '取消': '取消',
+        },
+        'IMAGE_WINDOW': {
+            '上一张': '上一张',
+            '下一张': '下一张',
+            '预览': '预览',
+            '放大': '放大',
+            '缩小': '缩小',
+            '图片原始大小': '图片原始大小',
+            '旋转': '旋转',
+            '编辑': '编辑',
+            '翻译': '翻译',
+            '提取文字': '提取文字',
+            '识别图中二维码': '识别图中二维码',
+            '另存为': '另存为...',
+            '更多': '更多',
+            '复制': '复制',
+        },
+        'NEW_FRIEND_ELEMENT': {
+            '新的朋友': '新的朋友',
+            '回复': '回复',
+            '发送': '发送',
+            '朋友圈': '朋友圈',
+            '仅聊天': '仅聊天',
+            '聊天、朋友圈、微信运动等': '聊天、朋友圈、微信运动等',
+            '备注名': '备注名',
+            '标签': '标签',
+        },
+        'PROFILE_WINDOW': {
+            '微信号': '微信号：',
+            '昵称': '昵称：',
+            '地区': '地区：',
+            '个性签名': '个性签名',
+            '来源': '来源',
+            '备注': '备注',
+            '共同群聊': '共同群聊',
+            '添加到通讯录': '添加到通讯录',
+            '更多': '更多',
+        },
+        'WECHAT_BROWSER': {
+            '关闭': '关闭',
+            '更多': '更多',
+            '地址和搜索栏': '地址和搜索栏',
+            '转发给朋友': '转发给朋友',
+            '复制链接': '复制链接',
+        },
+        'CHATROOM_DETAIL_WINDOW': {
+            '聊天信息': '聊天信息',
+            '查看更多': '查看更多',
+            '群聊名称': '群聊名称',
+            '仅群主或管理员可以修改': '仅群主或管理员可以修改',
+            '我在本群的昵称': '我在本群的昵称',
+            '仅群主和管理员可编辑': '仅群主和管理员可编辑',
+            '点击编辑群公告': '点击编辑群公告',
+            '编辑': '编辑',
+            '备注': '备注',
+            '群公告': '群公告',
+            '完成': '完成',
+            '发布': '发布',
+            '退出群聊': '退出群聊',
+            '聊天成员': '聊天成员',
+            '添加': '添加',
+            '移出': '移出',
+        },
+        'ADD_NEW_FRIEND_WINDOW': {
+            '标签': '标签',
+            '确定': '确定',
+            '备注名': '备注名',
+            '朋友圈': '朋友圈',
+            '仅聊天': '仅聊天',
+            '聊天、朋友圈、微信运动等': '聊天、朋友圈、微信运动等',
+            '你的联系人较多，添加新的朋友时需选择权限': '你的联系人较多，添加新的朋友时需选择权限',
+            '发送添加朋友申请': '发送添加朋友申请',
+        },
+        'ADD_GROUP_MEMBER_WINDOW': {
+            '搜索': '搜索',
+            '确定': '确定',
+            '完成': '完成',
+            '发送': '发送',
+            '已选择联系人': '已选择联系人',
+            '请勾选需要添加的联系人': '请勾选需要添加的联系人',
+        },
     },
-    '备注名': {'cn': '备注名', 'cn_t': '備註名', 'en': 'Alias'},
-    '标签': {'cn': '标签', 'cn_t': '標籤', 'en': 'Tags'},
-}
-
-PROFILE_WINDOW = {
-    '微信号': {'cn': '微信号：', 'cn_t': '微信號：', 'en': 'WeChat ID: '},
-    '昵称': {'cn': '昵称：', 'cn_t': '暱稱：', 'en': 'Nickname: '},
-    '地区': {'cn': '地区：', 'cn_t': '地區：', 'en': 'Region: '},
-    '个性签名': {'cn': '个性签名', 'cn_t': '個性簽名', 'en': 'Signature'},
-    '来源': {'cn': '来源', 'cn_t': '來源', 'en': 'Source'},
-    '备注': {'cn': '备注', 'cn_t': '備註', 'en': 'Alias'},
-    '共同群聊': {'cn': '共同群聊', 'cn_t': '共同群聊', 'en': 'Common groups'},
-    '添加到通讯录': {'cn': '添加到通讯录', 'cn_t': '添加到通訊錄', 'en': 'Add to contacts'},
-    '更多': {'cn': '更多', 'cn_t': '更多', 'en': 'More'},
-}
-
-WECHAT_BROWSER = {
-    '关闭': {'cn': '关闭', 'cn_t': '關閉', 'en': 'Close'},
-    '更多': {'cn': '更多', 'cn_t': '更多', 'en': 'More'},
-    '地址和搜索栏': {'cn': '地址和搜索栏', 'cn_t': '地址和搜索欄', 'en': 'Address and search bar'},
-    '转发给朋友': {'cn': '转发给朋友', 'cn_t': '轉發給朋友', 'en': 'Forward to friend'},
-    '复制链接': {'cn': '复制链接', 'cn_t': '複製鏈接', 'en': 'Copy link'},
-}
-
-CHATROOM_DETAIL_WINDOW = {
-    '聊天信息': {'cn': '聊天信息', 'cn_t': '聊天信息', 'en': 'Chat info'},
-    '查看更多': {'cn': '查看更多', 'cn_t': '查看更多', 'en': 'View more'},
-    '群聊名称': {'cn': '群聊名称', 'cn_t': '群聊名稱', 'en': 'Group name'},
-    '仅群主或管理员可以修改': {'cn': '仅群主或管理员可以修改', 'cn_t': '僅群主或管理員可以修改', 'en': 'Only owner or admins can edit'},
-    '我在本群的昵称': {'cn': '我在本群的昵称', 'cn_t': '我在本群的暱稱', 'en': 'My nickname in group'},
-    '仅群主和管理员可编辑': {'cn': '仅群主和管理员可编辑', 'cn_t': '僅群主和管理員可編輯', 'en': 'Only owner and admins can edit'},
-    '点击编辑群公告': {'cn': '点击编辑群公告', 'cn_t': '點擊編輯群公告', 'en': 'Tap to edit announcement'},
-    '编辑': {'cn': '编辑', 'cn_t': '編輯', 'en': 'Edit'},
-    '备注': {'cn': '备注', 'cn_t': '備註', 'en': 'Alias'},
-    '群公告': {'cn': '群公告', 'cn_t': '群公告', 'en': 'Announcement'},
-    '完成': {'cn': '完成', 'cn_t': '完成', 'en': 'Done'},
-    '发布': {'cn': '发布', 'cn_t': '發佈', 'en': 'Publish'},
-    '退出群聊': {'cn': '退出群聊', 'cn_t': '退出群聊', 'en': 'Leave group'},
-    '聊天成员': {'cn': '聊天成员', 'cn_t': '聊天成員', 'en': 'Members'},
-    '添加': {'cn': '添加', 'cn_t': '添加', 'en': 'Add'},
-    '移出': {'cn': '移出', 'cn_t': '移出', 'en': 'Remove'},
-}
-
-ADD_NEW_FRIEND_WINDOW = {
-    '标签': {'cn': '标签', 'cn_t': '標籤', 'en': 'Tags'},
-    '确定': {'cn': '确定', 'cn_t': '確定', 'en': 'OK'},
-    '备注名': {'cn': '备注名', 'cn_t': '備註名', 'en': 'Alias'},
-    '朋友圈': {'cn': '朋友圈', 'cn_t': '朋友圈', 'en': 'Moments'},
-    '仅聊天': {'cn': '仅聊天', 'cn_t': '僅聊天', 'en': 'Chat only'},
-    '聊天、朋友圈、微信运动等': {
-        'cn': '聊天、朋友圈、微信运动等',
-        'cn_t': '聊天、朋友圈、微信運動等',
-        'en': 'Chats, Moments, WeRun, etc.',
+    'cn_t': {
+        'WECHAT_MAIN': {
+        },
+        'WECHAT_NAVIGATION_BOX': {
+            '聊天': '聊天',
+            '通讯录': '通訊錄',
+            '收藏': '收藏',
+            '聊天文件': '聊天文件',
+            '朋友圈': '朋友圈',
+            '搜一搜': '搜一搜',
+            '视频号': '視頻號',
+            '看一看': '看一看',
+            '小程序面板': '小程序面板',
+            '手机': '手機',
+            '设置及其他': '設置及其他',
+            '更多': '更多',
+        },
+        'WECHAT_CHAT_BOX': {
+        },
+        'WECHAT_SESSION_BOX': {
+        },
+        'MESSAGES': {
+        },
+        'MENU_OPTIONS': {
+            '置顶': '置頂',
+            '取消置顶': '取消置頂',
+            '标为未读': '標為未讀',
+            '消息免打扰': '消息免打擾',
+            '在独立窗口打开': '在獨立窗口打開',
+            '不显示聊天': '不顯示聊天',
+            '删除聊天': '刪除聊天',
+            '撤回': '撤回',
+            '复制': '複製',
+            '放大阅读': '放大閱讀',
+            '翻译': '翻譯',
+            '转发': '轉發...',
+            '收藏': '收藏',
+            '多选': '多選',
+            '引用': '引用',
+            '搜一搜': '搜一搜',
+            '删除': '刪除',
+            '编辑': '編輯',
+            '另存为': '另存為...',
+            '语音转文字': '語音轉文字',
+            '在文件夹中显示': '在文件夾中顯示',
+            '剪切': '剪切',
+            '粘贴': '粘貼',
+        },
+        'MOMENTS': {
+            '朋友圈': '朋友圈',
+            '刷新': '刷新',
+            '评论': '評論',
+            '评论区': '評論區',
+            '广告': '廣告',
+            '赞': '讚',
+            '取消': '取消',
+            '发送': '發送',
+            '分隔符_点赞': '，',
+            're_图片数': '包含\\d+張圖片',
+        },
+        'MOMENT_PRIVACY': {
+            '谁可以看': '誰可以看',
+            '公开': '公開',
+            '所有朋友可见': '所有朋友可見',
+            '私密': '私密',
+            '仅自己可见': '僅自己可見',
+            '白名单': '誰可以看',
+            '黑名单': '不給誰看',
+            '完成': '完成',
+            '确定': '確定',
+            '取消': '取消',
+        },
+        'IMAGE_WINDOW': {
+            '上一张': '上一張',
+            '下一张': '下一張',
+            '预览': '預覽',
+            '放大': '放大',
+            '缩小': '縮小',
+            '图片原始大小': '圖片原始大小',
+            '旋转': '旋轉',
+            '编辑': '編輯',
+            '翻译': '翻譯',
+            '提取文字': '提取文字',
+            '识别图中二维码': '識別圖中QR Code',
+            '另存为': '另存為...',
+            '更多': '更多',
+            '复制': '複製',
+        },
+        'NEW_FRIEND_ELEMENT': {
+            '新的朋友': '新的朋友',
+            '回复': '回覆',
+            '发送': '發送',
+            '朋友圈': '朋友圈',
+            '仅聊天': '僅聊天',
+            '聊天、朋友圈、微信运动等': '聊天、朋友圈、微信運動等',
+            '备注名': '備註名',
+            '标签': '標籤',
+        },
+        'PROFILE_WINDOW': {
+            '微信号': '微信號：',
+            '昵称': '暱稱：',
+            '地区': '地區：',
+            '个性签名': '個性簽名',
+            '来源': '來源',
+            '备注': '備註',
+            '共同群聊': '共同群聊',
+            '添加到通讯录': '添加到通訊錄',
+            '更多': '更多',
+        },
+        'WECHAT_BROWSER': {
+            '关闭': '關閉',
+            '更多': '更多',
+            '地址和搜索栏': '地址和搜索欄',
+            '转发给朋友': '轉發給朋友',
+            '复制链接': '複製鏈接',
+        },
+        'CHATROOM_DETAIL_WINDOW': {
+            '聊天信息': '聊天信息',
+            '查看更多': '查看更多',
+            '群聊名称': '群聊名稱',
+            '仅群主或管理员可以修改': '僅群主或管理員可以修改',
+            '我在本群的昵称': '我在本群的暱稱',
+            '仅群主和管理员可编辑': '僅群主和管理員可編輯',
+            '点击编辑群公告': '點擊編輯群公告',
+            '编辑': '編輯',
+            '备注': '備註',
+            '群公告': '群公告',
+            '完成': '完成',
+            '发布': '發佈',
+            '退出群聊': '退出群聊',
+            '聊天成员': '聊天成員',
+            '添加': '添加',
+            '移出': '移出',
+        },
+        'ADD_NEW_FRIEND_WINDOW': {
+            '标签': '標籤',
+            '确定': '確定',
+            '备注名': '備註名',
+            '朋友圈': '朋友圈',
+            '仅聊天': '僅聊天',
+            '聊天、朋友圈、微信运动等': '聊天、朋友圈、微信運動等',
+            '你的联系人较多，添加新的朋友时需选择权限': '你的聯繫人較多，添加新的朋友時需選擇權限',
+            '发送添加朋友申请': '發送添加朋友申請',
+        },
+        'ADD_GROUP_MEMBER_WINDOW': {
+            '搜索': '搜索',
+            '确定': '確定',
+            '完成': '完成',
+            '发送': '發送',
+            '已选择联系人': '已選擇聯繫人',
+            '请勾选需要添加的联系人': '請勾選需要添加的聯繫人',
+        },
     },
-    '你的联系人较多，添加新的朋友时需选择权限': {
-        'cn': '你的联系人较多，添加新的朋友时需选择权限',
-        'cn_t': '你的聯繫人較多，添加新的朋友時需選擇權限',
-        'en': 'You have many contacts, choose permissions when adding friends',
+    'en': {
+        'WECHAT_MAIN': {
+            '新的朋友': 'New Friends',
+            '添加朋友': 'Add Contacts',
+            '搜索结果': 'Search:',
+            '发起群聊': 'Start Group Chat',
+            '找不到相关账号或内容': 'No related accounts or content found',
+        },
+        'WECHAT_NAVIGATION_BOX': {
+            '聊天': 'Weixin',
+            '通讯录': 'Contacts',
+            '收藏': 'Favorites',
+            '聊天文件': 'Files',
+            '朋友圈': 'Moments',
+            '搜一搜': 'Search',
+            '视频号': 'Channels',
+            '看一看': 'Top Stories',
+            '小程序面板': 'Mini Programs',
+            '手机': 'Mobile',
+            '设置及其他': 'More',
+            '更多': 'More',
+        },
+        'WECHAT_CHAT_BOX': {
+            '查看更多消息': 'View More Messages',
+            '消息': 'Messages',
+            '表情': 'Send Sticker(Alt+E)',
+            '发送文件': 'Send File',
+            '截图': 'Screenshot(Alt+A)',
+            '聊天记录': 'Chat History',
+            '语音聊天': 'Voice Call',
+            '视频聊天': 'Video Call',
+            '聊天信息': 'Chat Info',
+            '发送': 'Send',
+            '置顶': 'Pin',
+            '最小化': 'Minimize',
+            '最大化': 'Maximize',
+            '关闭': 'Close',
+            '多选': 'Select...',
+            '以下为新消息': 'Here are new messages.',
+            're_新消息按钮': r'.*?unread message(?:\(s\)|s)?',
+        },
+        'WECHAT_SESSION_BOX': {
+            '聊天记录': 'Chat History',
+            '会话': 'Chats',
+            '已置顶': 'Pinned',
+            '文件传输助手': 'File Transfer',
+            '折叠的群聊': 'Collapsed Group Chats',
+            '折叠置顶聊天': 'Collapsed Pinned Chats',
+            '发起群聊': 'Start Group Chat',
+            '搜索': 'Search',
+            're_条数': r'\[\d+(?:\s+message(?:\(s\)|s)?)?\]',
+            're_置顶聊天': '.*?pinned chats?',
+            '添加朋友': 'Add Contacts',
+            '联系人': 'Contacts',
+            '通讯录管理': 'Manage Contacts',
+            '新的朋友': 'New Friends',
+            '公众号': 'Official Accounts and Service Accounts',
+            '企业号': 'My Enterprise',
+            '群聊': 'Saved Groups',
+            '分类': 'Categories',
+            '新建笔记': 'New Note',
+            '全部收藏': 'All Favorites',
+            '最近使用': 'Recently Used',
+            '链接': 'Links',
+            '图片与视频': 'Images and Videos',
+            '笔记': 'Notes',
+            '文件': 'Files',
+            '分割线': 'Separator',
+            '展开标签': 'Expand Tags',
+            '折叠标签': 'Collapse Tags',
+            '标签': 'Tags',
+        },
+        'MESSAGES': {
+            '[图片]': '[Photo]',
+            '[视频]': '[Video]',
+            '[语音]': '[Audio]',
+            '[音乐]': '[Music]',
+            '[位置]': '[Location]',
+            '[链接]': '[Link]',
+            '[文件]': '[File]',
+            '[名片]': '[Name Card]',
+            '[笔记]': '[Note]',
+            '[视频号]': '[Channel]',
+            '[动画表情]': '[Sticker]',
+            '[聊天记录]': '[Chat History]',
+            '微信转账': 'WeChat Transfer',
+            '接收中': 'Receiving',
+            're_语音': r'^\[(?:Audio|Voice)\]\s*\d+\s*(?:s|seconds?)(?:,\s*unplayed)?$',
+            're_引用消息': '(^.+)\\n(?:Quote|Quoted|Reply to).*?: (.+$)',
+            're_拍一拍': r'^.+ (?:tickled|nudged) .+$',
+        },
+        'MENU_OPTIONS': {
+            '置顶': 'Pin',
+            '取消置顶': 'Unpin',
+            '标为未读': 'Mark as Unread',
+            '消息免打扰': 'Mute Notifications',
+            '在独立窗口打开': 'Display in New Window',
+            '不显示聊天': 'Hide Chat',
+            '删除聊天': 'Delete Chat',
+            '撤回': 'Recall',
+            '复制': 'Copy',
+            '放大阅读': 'Enlarge',
+            '翻译': 'Translate',
+            '转发': 'Forward...',
+            '收藏': 'Add to Favorites',
+            '多选': 'Select...',
+            '引用': 'Quote',
+            '搜一搜': 'Search',
+            '删除': 'Delete',
+            '编辑': 'Edit',
+            '另存为': 'Save as…',
+            '语音转文字': 'Transcribe',
+            '在文件夹中显示': 'Show in folder',
+            '剪切': 'Cut',
+            '粘贴': 'Paste',
+        },
+        'MOMENTS': {
+            '朋友圈': 'Moments',
+            '刷新': 'Refresh',
+            '评论': 'Comment',
+            '评论区': 'Comments',
+            '广告': 'Advertisement',
+            '赞': 'Like',
+            '取消': 'Cancel',
+            '发送': 'Send',
+            '分隔符_点赞': ', ',
+            're_图片数': 'Contains \\d+ photos',
+        },
+        'MOMENT_PRIVACY': {
+            '谁可以看': 'Who can see',
+            '公开': 'Public',
+            '所有朋友可见': 'All friends',
+            '私密': 'Private',
+            '仅自己可见': 'Only me',
+            '白名单': 'Selected friends',
+            '黑名单': 'Exclude friends',
+            '完成': 'Done',
+            '确定': 'OK',
+            '取消': 'Cancel',
+        },
+        'IMAGE_WINDOW': {
+            '上一张': 'Previous',
+            '下一张': 'Next',
+            '预览': 'Preview',
+            '放大': 'Zoom',
+            '缩小': 'Shrink',
+            '图片原始大小': 'Original image size',
+            '旋转': 'Rotate',
+            '编辑': 'Edit',
+            '翻译': 'Translate',
+            '提取文字': 'Extract text',
+            '识别图中二维码': 'Extract QR Code',
+            '另存为': 'Save as...',
+            '更多': 'More',
+            '复制': 'Copy',
+        },
+        'NEW_FRIEND_ELEMENT': {
+            '新的朋友': 'New friends',
+            '回复': 'Reply',
+            '发送': 'Send',
+            '朋友圈': 'Moments',
+            '仅聊天': 'Chat only',
+            '聊天、朋友圈、微信运动等': 'Chats, Moments, WeRun, etc.',
+            '备注名': 'Alias',
+            '标签': 'Tags',
+        },
+        'PROFILE_WINDOW': {
+            '微信号': 'Weixin ID: ',
+            '昵称': 'Name: ',
+            '地区': 'Region: ',
+            '个性签名': 'Bio',
+            '来源': 'Source',
+            '备注': 'Remark',
+            '共同群聊': 'Common groups',
+            '添加到通讯录': 'Add to Contacts',
+            '更多': 'More',
+        },
+        'WECHAT_BROWSER': {
+            '关闭': 'Close',
+            '更多': 'More',
+            '地址和搜索栏': 'Address and search bar',
+            '转发给朋友': 'Forward to friend',
+            '复制链接': 'Copy link',
+        },
+        'CHATROOM_DETAIL_WINDOW': {
+            '聊天信息': 'Chat info',
+            '查看更多': 'View more',
+            '群聊名称': 'Group name',
+            '仅群主或管理员可以修改': 'Only owner or admins can edit',
+            '我在本群的昵称': 'My nickname in group',
+            '仅群主和管理员可编辑': 'Only owner and admins can edit',
+            '点击编辑群公告': 'Tap to edit announcement',
+            '编辑': 'Edit',
+            '备注': 'Remark',
+            '群公告': 'Announcement',
+            '完成': 'Done',
+            '发布': 'Publish',
+            '退出群聊': 'Leave group',
+            '聊天成员': 'Members',
+            '添加': 'Add',
+            '移出': 'Remove',
+        },
+        'ADD_NEW_FRIEND_WINDOW': {
+            '标签': 'Tags',
+            '确定': 'OK',
+            '备注名': 'Alias',
+            '朋友圈': 'Moments',
+            '仅聊天': 'Chat only',
+            '聊天、朋友圈、微信运动等': 'Chats, Moments, WeRun, etc.',
+            '你的联系人较多，添加新的朋友时需选择权限': 'You have a large number of contacts. Permission settings are required to add new friends.',
+            '发送添加朋友申请': 'Send Friend Request',
+        },
+        'ADD_GROUP_MEMBER_WINDOW': {
+            '搜索': 'Search',
+            '确定': 'OK',
+            '完成': 'Finish',
+            '发送': 'Send',
+            '已选择联系人': 'Selected',
+            '请勾选需要添加的联系人': 'Select contacts to add',
+        },
     },
-    '发送添加朋友申请': {'cn': '发送添加朋友申请', 'cn_t': '發送添加朋友申請', 'en': 'Send friend request'},
 }
 
-ADD_GROUP_MEMBER_WINDOW = {
-    '搜索': {'cn': '搜索', 'cn_t': '搜索', 'en': 'Search'},
-    '确定': {'cn': '确定', 'cn_t': '確定', 'en': 'OK'},
-    '完成': {'cn': '完成', 'cn_t': '完成', 'en': 'Done'},
-    '发送': {'cn': '发送', 'cn_t': '發送', 'en': 'Send'},
-    '已选择联系人': {'cn': '已选择联系人', 'cn_t': '已選擇聯繫人', 'en': 'Selected contacts'},
-    '请勾选需要添加的联系人': {
-        'cn': '请勾选需要添加的联系人',
-        'cn_t': '請勾選需要添加的聯繫人',
-        'en': 'Please select contacts to add',
+
+def _legacy_table(name: str) -> dict:
+    """生成历史导出格式，保留 get_lang(table, key) 的调用方式。"""
+    return {key: {language: profile[name].get(key, '')
+                  for language, profile in LEGACY_PROFILES.items()}
+            for key in LEGACY_PROFILES['cn'][name]}
+
+
+WECHAT_MAIN = _legacy_table('WECHAT_MAIN')
+WECHAT_NAVIGATION_BOX = _legacy_table('WECHAT_NAVIGATION_BOX')
+WECHAT_CHAT_BOX = _legacy_table('WECHAT_CHAT_BOX')
+WECHAT_SESSION_BOX = _legacy_table('WECHAT_SESSION_BOX')
+MESSAGES = _legacy_table('MESSAGES')
+MENU_OPTIONS = _legacy_table('MENU_OPTIONS')
+MOMENTS = _legacy_table('MOMENTS')
+MOMENT_PRIVACY = _legacy_table('MOMENT_PRIVACY')
+IMAGE_WINDOW = _legacy_table('IMAGE_WINDOW')
+NEW_FRIEND_ELEMENT = _legacy_table('NEW_FRIEND_ELEMENT')
+PROFILE_WINDOW = _legacy_table('PROFILE_WINDOW')
+WECHAT_BROWSER = _legacy_table('WECHAT_BROWSER')
+CHATROOM_DETAIL_WINDOW = _legacy_table('CHATROOM_DETAIL_WINDOW')
+ADD_NEW_FRIEND_WINDOW = _legacy_table('ADD_NEW_FRIEND_WINDOW')
+ADD_GROUP_MEMBER_WINDOW = _legacy_table('ADD_GROUP_MEMBER_WINDOW')
+
+
+# 微信 4.x 驱动使用的界面文案。英文主值以 4.2.0.53 的 UIA 实测名称和
+# 客户端内置翻译资源为依据；旧版本的兼容名称通过候选元组补充。
+# 类名、AutomationId 等与语言无关的锚点仍由各驱动维护。
+UI_PROFILES = {
+    'cn': {
+        'detection_names': ('通讯录', '搜索', '设置及其他', '进入微信', '登录', '聊天信息'),
+        'ocr_languages': ('zh-CN', 'zh-Hans', 'zh-SG'),
+        'main_title': '微信',
+        'main_titles': ('微信', 'Weixin'),
+        'login_buttons': ('进入微信', '登录', '进入'),
+        'search': '搜索',
+        'chat_tabs': ('微信', '聊天'),
+        'contacts_tabs': ('通讯录',),
+        'favorites': '收藏',
+        'discover': '发现',
+        'moments': '朋友圈',
+        'filehelper': '文件传输助手',
+        'filehelper_search': ('文件传输助手',),
+        'chat_name_tail': re.compile(r'(?:(?:长按|按住)鼠标\s*)?语音输入(?:文字)?$'),
+        'frequent_sections': ('最常使用', '最近使用'),
+        'section_headers': (
+            '最常使用', '最近使用', '联系人', '群聊', '公众号', '服务号', '订阅号',
+            '聊天记录', '收藏', '功能', '小程序', '最近使用过的小程序', '视频号',
+            '企业微信联系人', '朋友圈', '搜索网络结果', '企业微信',
+        ),
+        'groups': '群聊',
+        'history': '聊天记录',
+        'view_all': '查看全部',
+        'web_search': '搜一搜',
+        'network': '网络',
+        'no_results': '暂无',
+        'contains': '包含',
+        'group_suffixes': ('群', '群聊'),
+        'voice_call': '语音通话',
+        'video_call': '视频通话',
+        'poke': '拍一拍',
+        'recall': '撤回',
+        'quote': '引用',
+        'forward': '转发',
+        'forward_title': '微信发送给',
+        'chosen_prefix': '移除',
+        'send_count': re.compile(r'分别发送\s*[（(](\d+)[)）]'),
+        'send': '发送',
+        'cancel': '取消',
+        'done': '完成',
+        'picker_confirm': '完成',
+        'ok': '确定',
+        'delete': '删除',
+        'manager_title': '通讯录管理',
+        'picker_title': '微信添加成员',
+        'tags': '标签',
+        'empty_tag': '当前标签暂无成员',
+        'clear': '清空',
+        'picker_list': '请勾选需要添加的联系人',
+        'selected_count': re.compile(r'已选择\s*(\d+)\s*个?人?'),
+        'selected': '已选择',
+        'nickname': '昵称',
+        'no_tag': '无标签',
+        'add_members': '添加成员',
+        'rename_tag': '修改标签名',
+        'delete_tag': '删除标签',
+        'remove_from_tag': '移出标签',
+        'set_tags': '设置标签',
+        'deselect': '取消选择',
+        'chat_info': '聊天信息',
+        'add_contact': '添加到通讯录',
+        'send_message': '发消息',
+        'friend_request': '发送添加朋友申请',
+        'friend_dialog': ('添加朋友', '好友申请'),
+        'more': '更多',
+        'set_remark': '设置备注和标签',
+        'remark_edit': '修改备注名',
+        'back': '返回',
+        'separate_window': ('独立窗口显示', '在独立窗口打开'),
+        'relative_times': (r'刚刚', r'\d+\s*分钟前', r'\d+\s*小时前', r'\d+\s*天前', r'昨[天日]'),
+        'absolute_times': (r'\d{4}年\d{1,2}月\d{1,2}日', r'\d{1,2}月\d{1,2}日', r'星期[一二三四五六日天]'),
+        'remaining': r'^\s*余下\s*\d*\s*条?\s*$',
+        'comment_reply': r'回复',
+        'reply': '回复',
+        'like': '赞',
+        'likes': '点赞',
+        'unlike': '取消',
+        'comment': '评论',
+        'comments': '评论区',
+        'video': '视频',
+        'unread_count': re.compile(r'\[(\d+)条\]'),
+        'sessions': '会话',
+        'update_title': '新版本',
+        'ignore_update': '忽略本次更新',
+        'expired_image': '图片过期或已被清理',
+        'official_home': '公众号主页',
+        'send_shortcut': '发送(S)',
+        'image': '图片',
+        'image_preview_titles': ('图片和视频',),
+        'preview': '预览',
+        'image_original': '图片原始大小',
+        'image_fit': '图片适应窗口大小',
+        'save': '保存',
+        'add_friend': '添加朋友',
+        'search_id_prefix': ' 微信号: ',
+        'search_nickname_prefix': ' 昵称: ',
+        'file': '文件',
+        'location': '位置',
+        'quote_pattern': r'^(.*?)\s*\n引用\s+(.+?)\s+的消息\s*:\s*(.*)$',
+    },
+    'en': {
+        'detection_names': ('Chats', 'Contacts', 'Favorites', 'Discover', 'Search', 'Moments',
+                            'Log In', 'Login', 'Enter WeChat', 'Chat Info'),
+        'ocr_languages': ('en-US', 'en'),
+        'aliases': {
+            'groups': ('Groups',),
+            'forward_title': ('Send To', 'Weixin Send To', 'WeChatSend To', 'WeChat Send To'),
+            'manager_title': ('Contacts Manager', 'Contacts Management', 'Contact Management'),
+            'picker_title': ('Add Members', 'Weixin Add Members', 'WeChatAdd Members',
+                             'WeChat Add Members', 'Select Contact', 'Add Contacts'),
+            'rename_tag': ('Rename Tag',),
+            'add_members': ('Add Contacts',),
+            'set_remark': ('Set Remark and Tags', 'Set Alias and Tags'),
+            'remark_edit': ('Add Alias', 'Edit Alias'),
+            'send_message': ('Send Message',),
+            'poke': ('Nudge',),
+            'image': ('Photo', 'Picture'),
+            'image_original': ('Original size',),
+            'image_fit': ('Fit to window',),
+            'separate_window': ('Open in Separate Window', 'Open in New Window'),
+            'nickname': ('Nickname', 'Name'),
+            'done': ('Finish',),
+            'add_friend': ('Add Friends', 'WeixinAdd Contacts', 'WeChatAdd Contacts'),
+        },
+        'main_title': 'Weixin',
+        'main_titles': ('Weixin', 'WeChat'),
+        'login_buttons': ('Log In', 'Log in', 'Login', 'Enter Weixin', 'Enter WeChat'),
+        'search': 'Search',
+        'chat_tabs': ('Weixin', 'Chats', 'WeChat'),
+        'contacts_tabs': ('Contacts',),
+        'favorites': 'Favorites',
+        'discover': 'Discover',
+        'moments': 'Moments',
+        'filehelper': 'File Transfer',
+        # 英文真机：完整名称只返回网络结果，输入 File 加空格才显示功能入口。
+        'filehelper_search': ('File ', 'File Transfer'),
+        'chat_name_tail': re.compile(r'\s*(?:(?:press|hold)(?: and hold)?(?: the)? mouse(?: button)?\s*[,.:]?\s*(?:to )?(?:speak|talk|voice (?:input|typing)|speech to text)|hold to talk|voice (?:input|typing))\s*$', re.I),
+        'frequent_sections': ('Most used', 'Recently Used', 'Recent'),
+        'section_headers': (
+            'Most used', 'Recently Used', 'Recent', 'Contacts', 'Group Chats', 'Groups',
+            'Official Accounts', 'Service Accounts', 'Subscription Accounts',
+            'Chat history', 'Favorites', 'Features', 'Mini Programs', 'Recently Used Mini Programs',
+            'Channels', 'WeCom Contacts', 'Moments', 'Internet search results',
+            'Web Search Results', 'WeCom',
+        ),
+        'groups': 'Group Chats',
+        'history': 'Chat History',
+        'view_all': 'View All',
+        'web_search': 'Search',
+        'network': 'Internet',
+        'no_results': 'No results',
+        'contains': 'Include',
+        'group_suffixes': ('Group', 'Group Chat'),
+        'voice_call': 'Voice Call',
+        'video_call': 'Video Call',
+        'poke': 'Tickle',
+        'recall': 'Recall',
+        'quote': 'Quote',
+        'forward': 'Forward',
+        'forward_title': 'WeixinSend To',
+        'chosen_prefix': 'Remove',
+        'send_count': re.compile(r'(?:Send To|Send Separately|Send Individually|Send)\s*\(\s*(\d+)\s*\)', re.I),
+        'send': 'Send',
+        'cancel': 'Cancel',
+        'done': 'Done',
+        'picker_confirm': 'Finish',
+        'ok': 'OK',
+        'delete': 'Delete',
+        'manager_title': 'Manage Contacts',
+        'picker_title': 'WeixinAdd Members',
+        'tags': 'Tags',
+        'empty_tag': 'No contacts in this tag',
+        'clear': 'Clear',
+        'picker_list': 'Select contacts to add',
+        'selected_count': re.compile(r'(?:Selected\s*:?\s*(\d+)(?:\s*(?:contacts?|people))?|(\d+)\s+(?:(?:contact|chat)(?:\(s\)|s)?\s+)?selected)', re.I),
+        'selected': 'Selected',
+        'nickname': 'Alias',
+        'no_tag': 'No tag',
+        'add_members': 'Add Members',
+        'rename_tag': 'Edit Tag Name',
+        'delete_tag': 'Delete Tag',
+        'remove_from_tag': 'Remove from Tag',
+        'set_tags': 'Tag',
+        'deselect': 'Deselect',
+        'chat_info': 'Chat Info',
+        'add_contact': 'Add to Contacts',
+        'send_message': 'Messages',
+        'friend_request': 'Send Friend Request',
+        'friend_dialog': ('Add Friend', 'Friend Request'),
+        'more': 'More',
+        'set_remark': 'Edit Contact',
+        'remark_edit': 'Alias',
+        'back': 'Back',
+        'separate_window': ('Display in New Window', 'Display in new window'),
+        'relative_times': (
+            r'Just now', r'\d+\s*minute(?:\(s\)|s)? ago',
+            r'\d+\s*hour(?:\(s\)|s)? ago', r'\d+\s*day(?:\(s\)|s)? ago', r'Yesterday',
+        ),
+        'absolute_times': (
+            r'\d{1,2}/\d{1,2}/\d{2,4}',
+            r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+\d{4})?',
+            r'\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b',
+        ),
+        'remaining': r'^\s*Remaining\s*\d+\s*(?:comments?)?\s*$',
+        'comment_reply': r'\s+repl(?:y|ies|ied)(?: to)?\s+',
+        'reply': 'Reply',
+        'like': 'Like',
+        'likes': 'Likes',
+        'unlike': 'Unlike',
+        'comment': 'Comment',
+        'comments': 'Comments',
+        'video': 'Video',
+        'unread_count': re.compile(r'\[(\d+)(?:\s+(?:unread\s+)?messages?)?\]', re.I),
+        'sessions': 'Chats',
+        'update_title': 'New Version',
+        'ignore_update': 'Skip This Update',
+        'expired_image': 'Image expired or deleted',
+        'official_home': 'Official Account Homepage',
+        'send_shortcut': 'Send',
+        'image': 'Image',
+        'image_preview_titles': ('Photos and Videos', 'Images and Videos', 'Pictures and Videos'),
+        'preview': 'Preview',
+        'image_original': 'Original image size',
+        'image_fit': 'Fit to Window',
+        'save': 'Save',
+        'add_friend': 'Add Contacts',
+        'search_id_prefix': ' Weixin ID: ',
+        'search_nickname_prefix': ' Name: ',
+        'file': 'File',
+        'location': 'Location',
+        'quote_pattern': r"^(.*?)\s*\n(?:Quote|Quoted|Reply to)\s+(.+?)(?:'s message)?\s*:\s*(.*)$",
     },
 }
+
+# 繁体中文沿用原有简体回退逻辑，已知的差异文案单独覆盖。
+UI_PROFILES['cn_t'] = {
+    **UI_PROFILES['cn'],
+    'contacts_tabs': ('通訊錄',),
+    'detection_names': ('通訊錄', '搜尋', '設定'),
+    'ocr_languages': ('zh-TW', 'zh-Hant', 'zh-HK'),
+    'search': '搜尋',
+    'filehelper': '文件傳輸助手',
+    'filehelper_search': ('文件傳輸助手',),
+    'send': '發送',
+    'quote': '引用',
+    'forward': '轉發',
+    'tags': '標籤',
+    'moments': '朋友圈',
+    'comment': '評論',
+    'comments': '評論區',
+    'like': '讚',
+    'reply': '回覆',
+    'remaining': r'^\s*餘下\s*\d*\s*條?\s*$',
+}
+
+MAIN_TITLE_HINTS = tuple(dict.fromkeys(
+    title for profile in UI_PROFILES.values() for title in profile['main_titles']
+))
+FILEHELPER_NAMES = tuple(dict.fromkeys(profile['filehelper'] for profile in UI_PROFILES.values()))
+# Windows 系统保存对话框的语言可能与微信不同，故同时匹配两种系统文案。
+SYSTEM_DIALOG = {
+    'save': ('保存', 'Save'),
+    'cancel': ('取消', 'Cancel'),
+    'file_name': ('文件名', 'File name'),
+    'other_edits': ('类型', '格式', '搜索', '地址', 'Type', 'Format', 'Search', 'Address'),
+}
+_detected_language = None
+
+
+def current_language() -> str:
+    """取得当前界面语言；自动识别尚无结果时回退到简体中文。"""
+    language = WxParam.LANGUAGE
+    if language == 'auto':
+        return _detected_language or 'cn'
+    if language not in UI_PROFILES:
+        raise ValueError(f'不支持的微信界面语言：{language!r}')
+    return language
+
+
+def configure_language(language=None) -> str:
+    """设置全局语言选项；传入 auto 可重新进行自动识别。"""
+    global _detected_language
+    wxlog.info(f'Detected language：{_detected_language}, 将配置微信界面语言：{language!r}')
+    if language is not None:
+        if language != 'auto' and language not in UI_PROFILES:
+            raise ValueError(f'不支持的微信界面语言：{language!r}')
+        WxParam.LANGUAGE = language
+        _detected_language = None
+    return current_language()
+
+
+def language_detected() -> bool:
+    """自动模式是否已有可用的识别结果。"""
+    return _detected_language is not None
+
+
+def detect_language(names=(), title='') -> bool:
+    """从导航/搜索等固定界面控件识别语言，忽略无法区分语言的 Weixin 标题。"""
+    global _detected_language
+    if WxParam.LANGUAGE != 'auto':
+        return True
+    names = {name.strip().casefold() for name in names if name}
+    for language in ('en', 'cn_t', 'cn'):
+        markers = {name.casefold() for name in UI_PROFILES[language]['detection_names']}
+        if names & markers:
+            _detected_language = language
+            return True
+    # 标题仅作为临时判据，UIA 导航可在稍后覆盖它。
+    if title.strip().casefold() == 'wechat':
+        _detected_language = 'en'
+    elif title.strip() == '微信':
+        _detected_language = 'cn'
+    return False
+
+
+def ui(key):
+    """按当前语言取驱动文案、候选列表或正则。"""
+    return UI_PROFILES[current_language()][key]
+
+
+def ui_names(key: str) -> tuple:
+    """取得固定控件名称的候选，兼容同语言不同版本的大小写差异。"""
+    value = ui(key)
+    names = (value,) if isinstance(value, str) else value
+    if current_language() == 'en':
+        names = (*names, *UI_PROFILES['en'].get('aliases', {}).get(key, ()))
+        names = (*names, *(name.capitalize() for name in names),
+                 *(name.title() for name in names))
+    return tuple(dict.fromkeys(names))
+
+
+def is_filehelper(name: str) -> bool:
+    """文件传输助手的稳定 username 及各语言显示名。"""
+    return name == 'filehelper' or name in FILEHELPER_NAMES

@@ -9,14 +9,20 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wechatauto.uia_driver import WeChatUIA, _find_by
 from wechatauto.wx import WeChat, _find_descendant
+from wechatauto.param import WxParam
+from wechatauto.guia import WeChatGUI
+from wechatauto.forward import ForwardOps, parse_send_button
+from wechatauto.languages import ui
 
 
 class Node:
-    def __init__(self, identity, *, aid='', cls='', kind='GroupControl', hwnd=22):
+    def __init__(self, identity, *, aid='', cls='', kind='GroupControl', hwnd=22, name=''):
         self.identity = identity
         self.AutomationId = aid
         self.ClassName = cls
         self.ControlTypeName = kind
+        self.Name = name
+        self.IsOffscreen = False
         self.NativeWindowHandle = hwnd
         self.children = []
         self.reads = 0
@@ -128,6 +134,38 @@ class SearchScopeTests(unittest.TestCase):
         self.main.children = [result]
         self.assertIs(self.engine._find_search_list(.05), result)
 
+    def test_collapsed_group_search_entry_expands_in_both_languages(self):
+        for language, name in (('cn', '搜索'), ('en', 'Search')):
+            with self.subTest(language=language), patch.object(WxParam, 'LANGUAGE', language):
+                master = Node(2, cls='mmui::ChatMasterView')
+                stack = Node(3, cls='mmui::XStackedWidget', kind='CustomControl')
+                entry = Node(4, cls='mmui::XHBoxView', name=name)
+                stack.children = [entry]
+                master.children = [stack]
+                # 其他聊天面板里即使出现同名控件也不能误点。
+                detail = Node(5, cls='mmui::ChatDetailView')
+                detail.children = [Node(6, cls='mmui::XHBoxView', name=name)]
+                self.main.children = [master, detail]
+                edit = Node(7, cls='mmui::XValidatorTextEdit', kind='EditControl', name=name)
+                self.engine._search_box_present = Mock(side_effect=[None, edit])
+                self.engine._click_ctrl = Mock(return_value=True)
+                with patch('wechatauto.uia_driver.time.sleep'):
+                    self.assertIs(self.engine._search_box(self.main, expand=True), edit)
+                self.engine._click_ctrl.assert_called_once_with(entry)
+
+    def test_filehelper_prefix_search_matches_only_system_conversation(self):
+        with patch.object(WxParam, 'LANGUAGE', 'en'):
+            self.assertEqual(self.engine._resolve_search_keyword('filehelper')[0], 'File ')
+            rows = [Node(2, name='Features'),
+                    Node(3, aid='search_item_File', name='File'),
+                    Node(4, aid='search_item_File Transfer', name='File Transfer')]
+            self.engine._find_search_list = Mock(return_value=SimpleNamespace(GetChildren=lambda: rows))
+            results = self.engine._collect_results('File ', target_name='File Transfer')
+            self.assertEqual([r['name'] for r in results], ['File Transfer'])
+            rows.pop()
+            self.assertEqual(self.engine._collect_results('File ', settle=.01,
+                                                          target_name='File Transfer'), [])
+
     def test_missing_result_never_returns_other_account_list(self):
         self.assertIsNone(self.engine._find_search_list(.01))
         self.engine._find_main.assert_called()
@@ -166,6 +204,63 @@ class MomentBindingTests(unittest.TestCase):
         with patch('wechatauto.ui.main.WeChatMainWnd') as factory:
             self.assertIs(client._ensure_moment_api(),factory.return_value)
         factory.assert_called_once_with(hwnd=22)
+
+
+class ChatOpenTests(unittest.TestCase):
+    def test_failed_uia_search_does_not_try_ocr_when_disabled(self):
+        gui = object.__new__(WeChatGUI)
+        gui._get_uia = Mock(return_value=SimpleNamespace(open_chat=Mock(return_value=False)))
+        gui._window_kind = Mock(return_value='main')
+        gui.ensure_visible = Mock(side_effect=AssertionError('OCR 关闭时不应操作界面兜底'))
+        with patch.object(WxParam, 'ENABLE_OCR', False):
+            self.assertFalse(gui.open_chat('wxid_test'))
+        gui.ensure_visible.assert_not_called()
+
+    def test_chatwith_does_not_treat_previous_chat_input_as_success(self):
+        client = object.__new__(WeChat)
+        client._gui = SimpleNamespace(open_chat=Mock(return_value=False),
+                                      get_input_box=Mock(return_value=(0, 0, 100, 100)))
+        client._db = SimpleNamespace(search_contact=Mock(return_value=[]))
+        client._current_chat = previous = object()
+        client.who = 'wxid_previous'
+        client._wxid = 'wxid_previous'
+        self.assertIsNone(client.ChatWith('wxid_test'))
+        self.assertIs(client._current_chat, previous)
+        self.assertEqual(client._wxid, 'wxid_previous')
+        client._gui.get_input_box.assert_not_called()
+
+    def test_real_english_forward_title_and_send_button(self):
+        with patch.object(WxParam, 'LANGUAGE', 'en'):
+            self.assertEqual(ui('forward_title'), 'WeixinSend To')
+            ops = ForwardOps(uia=object(), db=object())
+            ops._account_windows = Mock(return_value=(11, [22]))
+            with patch('wechatauto.labels.win32gui.GetWindowText', return_value='WeixinSend To'), \
+                 patch('wechatauto.labels.win32gui.GetClassName', return_value='Qt51514QWindowIcon'):
+                self.assertEqual(ops._top(ui('forward_title')), 22)
+            self.assertEqual(parse_send_button('Send'), (True, 1))
+            self.assertEqual(parse_send_button('Send To (2)'), (True, 2))
+
+    def test_real_english_member_picker_title(self):
+        with patch.object(WxParam, 'LANGUAGE', 'en'):
+            ops = ForwardOps(uia=object(), db=object())
+            ops._account_windows = Mock(return_value=(11, [22]))
+            with patch('wechatauto.labels.win32gui.GetWindowText', return_value='WeixinAdd Members'), \
+                 patch('wechatauto.labels.win32gui.GetClassName', return_value='Qt51514QWindowIcon'):
+                self.assertEqual(ops._top(ui('picker_title')), 22)
+            self.assertEqual(ui('picker_confirm'), 'Finish')
+
+    def test_real_english_moments_relative_time(self):
+        from wechatauto.moment import _find_time_tail
+        with patch.object(WxParam, 'LANGUAGE', 'en'):
+            self.assertEqual(_find_time_tail('12 minute(s) ago').group(), '12 minute(s) ago')
+
+    def test_message_region_uses_virtual_desktop_coordinates(self):
+        from PIL import Image
+        rect = SimpleNamespace(left=4000, top=500, right=4100, bottom=550,
+                               height=lambda: 50)
+        with patch('PIL.ImageGrab.grab', return_value=Image.new('RGB', (100, 50), 'white')) as grab:
+            WeChatUIA._row_content_point(rect)
+        grab.assert_called_once_with(bbox=(4000, 500, 4100, 550), all_screens=True)
 
 
 if __name__ == '__main__':

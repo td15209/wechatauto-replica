@@ -52,6 +52,9 @@ except Exception:                                   # pragma: no cover
 from wechatauto import rhythm
 from wechatauto import accessibility as _acc
 from wechatauto.logger import wxlog
+from wechatauto.languages import (UI_PROFILES, MAIN_TITLE_HINTS, configure_language,
+                                 current_language, detect_language, is_filehelper,
+                                 language_detected, ui, ui_names)
 from wechatauto.param import WxParam
 
 # ---------------------------------------------------------------------------
@@ -59,11 +62,12 @@ from wechatauto.param import WxParam
 # ---------------------------------------------------------------------------
 MAIN_CLASS = "mmui::MainWindow"
 LOGIN_CLASS = "mmui::LoginWindow"
-MAIN_NAMES = ("微信", "Weixin")
-LOGIN_BTN_NAMES = ("进入微信", "登录", "进入")
+# 旧脚本引用的中文常量继续导出，驱动实际查找时使用 ui()/ui_names()。
+MAIN_NAMES = UI_PROFILES["cn"]["main_titles"]
+LOGIN_BTN_NAMES = UI_PROFILES["cn"]["login_buttons"]
 LOGIN_OUTLINE_CLASS = "mmui::XOutlineButton"
 SEARCH_EDIT_CLASS = "mmui::XValidatorTextEdit"
-SEARCH_EDIT_NAME = "搜索"
+SEARCH_EDIT_NAME = UI_PROFILES["cn"]["search"]
 SESSION_LIST_AID = "session_list"
 SEARCH_LIST_AID = "search_list"
 RESULT_AID_PREFIX = "search_item_"                 # 真实可打开结果的 aid 前缀
@@ -77,14 +81,14 @@ CHAT_INPUT_AID = "chat_input_field"                # 输入框；其 .Name == �
 # 字面表整表失配、症状原样复发——所以按形状匹配这一族（(长按|按住)鼠标 + 语音输入 +
 # 可选「文字」，裸的「语音输入文字」也在同一个模式里），不再记平台文案。
 # 未命中任何尾巴就原样返回，行为与剥之前的版本一致。
-CHAT_NAME_TAIL = re.compile(r"(?:(?:长按|按住)鼠标\s*)?语音输入(?:文字)?$")
+CHAT_NAME_TAIL = UI_PROFILES["cn"]["chat_name_tail"]
 
 
 def _clean_chat_name(name: Optional[str]) -> Optional[str]:
     if not name:
         return None
     stripped = name.strip()
-    head = CHAT_NAME_TAIL.sub("", stripped).strip()
+    head = ui("chat_name_tail").sub("", stripped).strip()
     if head:
         return head
     return stripped or None
@@ -103,8 +107,11 @@ MAIN_CLASSES = ("mmui::MainWindow",)
 CHAT_WINDOW_CLASSES = ("mmui::ChatSingleWindow",)
 HISTORY_WINDOW_CLASSES = ("mmui::SearchMsgUniqueChatWindow",)
 LOGIN_CLASSES = ("mmui::LoginWindow",)
-MAIN_NAME_HINTS = ("微信", "Weixin")               # 标题按“包含”匹配（新版可能带未读数）
+MAIN_NAME_HINTS = UI_PROFILES["cn"]["main_titles"]               # 标题按“包含”匹配（新版可能带未读数）
 SEARCH_EDIT_CLASSES = ("mmui::XValidatorTextEdit",)
+# 4.2.x 收起的搜索入口改为 ChatMasterView 内的 XHBoxView GroupControl。
+CHAT_MASTER_CLASS = "mmui::ChatMasterView"
+SEARCH_ENTRY_GROUP_CLASS = "mmui::XHBoxView"
 # 「搜索」输入框在 4.1.15 有三处：左上会话搜索、聊天记录搜索、群成员面板搜索。
 # 只有**会话搜索**能打开会话；后两处都在 ChatDetailView 子树里，误选它们会让
 # open_chat 把词打进聊天搜索/群成员搜索里，然后报「会话打不开」。
@@ -127,16 +134,16 @@ SNS_LIST_AIDS = ("sns_list",)
 # 所以判不出当前页——只能无条件点一下，见 WeChatUIA.back_to_chat_tab。
 MAIN_TAB_BAR_CLS = "mmui::MainTabBar"
 TAB_ITEM_CLS = "mmui::XTabBarItem"
-CHAT_TAB_NAME = "微信"
+CHAT_TAB_NAME = UI_PROFILES["cn"]["chat_tabs"][0]
 
 
 def _title_is_main(title: str) -> bool:
     """主窗口标题判定：兼容“微信/Weixin”及带后缀（未读数等）的新版标题。"""
     if not title:
         return False
-    if title in MAIN_NAMES:
+    if title in MAIN_TITLE_HINTS:
         return True
-    return any(hint in title for hint in MAIN_NAME_HINTS)
+    return any(hint in title for hint in MAIN_TITLE_HINTS)
 
 
 def _aid_hit(aid: str, candidates) -> bool:
@@ -217,11 +224,7 @@ def _find_by(root, pred, max_depth: int = 40, *, deadline=None, preorder=False):
 DEFAULT_EXE = r"C:\Program Files\Tencent\Weixin\Weixin.exe"
 
 # 搜索结果分区标题（aid 为空且名字命中此集合的才算分区头，其余空 aid 视为建议项）
-SECTION_HEADERS = {
-    "最常使用", "最近使用", "联系人", "群聊", "公众号", "服务号", "订阅号",
-    "聊天记录", "收藏", "功能", "小程序", "最近使用过的小程序", "视频号",
-    "企业微信联系人", "朋友圈", "搜索网络结果", "企业微信",
-}
+SECTION_HEADERS = UI_PROFILES["cn"]["section_headers"]
 
 # ---------------------------------------------------------------------------
 # 异常
@@ -255,7 +258,9 @@ class WeChatUIA:
     """
 
     def __init__(self, timeout: float = 15.0, search_timeout: float = 2.0,
-                 hwnd: Optional[int] = None):
+                 hwnd: Optional[int] = None, language: Optional[str] = None):
+        configure_language(language)
+        self._language_checked_hwnd = None
         self.timeout = timeout
         self.hwnd = hwnd
         self._bound_pid = self._pid_from_hwnd(hwnd) if hwnd is not None else None
@@ -479,8 +484,52 @@ class WeChatUIA:
             if c is not None and (c.ClassName or "") in classes:
                 if getattr(self, 'hwnd', None) is not None and int(c.NativeWindowHandle) != h:
                     continue
+                self._detect_ui_language(c, h)
                 return c
         return None
+
+    def _detect_ui_language(self, root, hwnd):
+        """只从主窗导航或固定搜索控件识别语言，不使用聊天正文或昵称。"""
+        if WxParam.LANGUAGE != 'auto':
+            return
+        if getattr(self, '_language_checked_hwnd', None) == hwnd and language_detected():
+            return
+        try:
+            tabbar = _find_by(root, lambda c: c.ClassName == MAIN_TAB_BAR_CLS, max_depth=15)
+            names = []
+            if tabbar is not None:
+                def collect(c):
+                    if c.ClassName == TAB_ITEM_CLS or c.ControlTypeName in ('ButtonControl', 'TabItemControl'):
+                        names.append(c.Name or '')
+                    return False
+                _find_by(tabbar, collect, max_depth=6)
+            if detect_language(names):
+                self._language_checked_hwnd = hwnd
+                return
+            search_names = tuple(profile['search'] for profile in UI_PROFILES.values())
+            search = _find_by(root, lambda c: c.ClassName == 'mmui::XValidatorTextEdit'
+                              and (c.Name or '') in search_names, max_depth=15)
+            if search is not None:
+                names.append(search.Name)
+            if not names and root.ClassName in CHAT_WINDOW_CLASSES:
+                # 独立聊天窗口没有主导航栏，使用已知的聊天信息按钮识别。
+                info_names = tuple(profile['chat_info'] for profile in UI_PROFILES.values())
+                info = _find_by(root, lambda c: c.ClassName == 'mmui::XButton'
+                                and (c.Name or '').casefold() in {name.casefold() for name in info_names},
+                                max_depth=12)
+                if info is not None:
+                    names.append(info.Name)
+            if detect_language(names, title=root.Name or ''):
+                self._language_checked_hwnd = hwnd
+        except Exception as exc:
+            wxlog.debug('自动识别微信界面语言失败：%s', exc)
+
+    @property
+    def language(self) -> str:
+        """当前生效的微信界面语言。"""
+        if WxParam.LANGUAGE == 'auto':
+            self._find_main()
+        return current_language()
 
     def window_kind(self) -> str:
         """返回绑定窗口类型：main / chat / history / unknown；不切换窗口。"""
@@ -618,7 +667,7 @@ class WeChatUIA:
         checks = {
             "main_window": lambda c: (c.ClassName or "") in MAIN_CLASSES,
             "search_box": lambda c: (c.ControlTypeName == "EditControl"
-                                     and SEARCH_EDIT_NAME in (c.Name or "")),
+                                     and any(name in (c.Name or "") for name in ui_names("search"))),
             "session_list": lambda c: _aid_hit(getattr(c, "AutomationId", ""),
                                                SESSION_LIST_AIDS),
             "chat_input": lambda c: _aid_hit(getattr(c, "AutomationId", ""),
@@ -700,7 +749,11 @@ class WeChatUIA:
             return False
         self._force_foreground(lw.NativeWindowHandle)
         time.sleep(0.3)
-        for nm in LOGIN_BTN_NAMES:
+        if WxParam.LANGUAGE == 'auto':
+            btn = _find_by(lw, lambda c: c.ClassName == LOGIN_OUTLINE_CLASS, max_depth=10)
+            if btn is not None:
+                detect_language([btn.Name], title=lw.Name or '')
+        for nm in ui_names("login_buttons"):
             btn = lw.ButtonControl(Name=nm)
             if btn.Exists(0.2, 0.1):
                 btn.Click()
@@ -903,9 +956,23 @@ class WeChatUIA:
     # ------------------------------------------------------------------ 控件定位
     @staticmethod
     def _search_button(win):
-        """微信 4.1.15 起搜索入口**收起**成一个按钮：Name=「搜索」的 ButtonControl。"""
-        return _find_by(win, lambda c: (c.Name or "").strip() == SEARCH_EDIT_NAME
-                        and "Button" in c.ControlTypeName, max_depth=40)
+        """定位收起的会话搜索入口，兼容按钮和新版组合控件。"""
+        names = ui_names("search")
+        master = _find_by(win, lambda c: c.ClassName == CHAT_MASTER_CLASS, max_depth=20)
+        if master is not None:
+            hit = _find_by(master, lambda c: not c.IsOffscreen
+                           and (c.Name or "").strip() in names
+                           and ("Button" in c.ControlTypeName
+                                or (c.ClassName == SEARCH_ENTRY_GROUP_CLASS
+                                    and c.ControlTypeName == "GroupControl")),
+                           max_depth=12, preorder=True)
+            if hit is not None:
+                return hit
+        # 旧版入口可能在 ChatMasterView 外，仍兼容明确的搜索按钮。
+        return _find_by(win, lambda c: not c.IsOffscreen
+                        and (c.Name or "").strip() in names
+                        and "Button" in c.ControlTypeName
+                        and not WeChatUIA._in_chat_scope(c), max_depth=40)
 
     def _search_box_present(self, win):
         """搜索框已经展开时的定位（4.1.13 及以前它常驻）。
@@ -915,30 +982,19 @@ class WeChatUIA:
         否则 open_chat 的词会被打进聊天内搜索里（实测：群信息面板开着时必然踩），
         然后搜不到任何会话。判据用祖先类名，不靠坐标/版本号。
         """
-        cands = []
-        try:
-            for c, _d in auto.WalkControl(win, maxDepth=40):
-                try:
-                    if (c.ControlTypeName == "EditControl"
-                            and SEARCH_EDIT_NAME in (c.Name or "")):
-                        cands.append(c)
-                except Exception:
-                    continue
-        except Exception as e:
-            # 微信正在重绘/关窗时，遍历会撞上失效元素（COMError: 元素不可用）。
-            # 已经拿到的候选照常用，后面的 _find_by 兜底也会再试一次。
-            wxlog.debug("遍历搜索框时元素失效：%s", e)
-        if cands:
-            def rank(c):
-                try:
-                    left = c.BoundingRectangle.left
-                except Exception:
-                    left = 1 << 30
-                return (1 if self._in_chat_scope(c) else 0, left)
-            return min(cands, key=rank)
-        # 2) 新旧版兜底：Name 含“搜索”的编辑框（忽略类名变化）
-        return _find_by(win, lambda c: (c.ControlTypeName == "EditControl"
-                                        and SEARCH_EDIT_NAME in (c.Name or "")))
+        names = ui_names("search")
+
+        def is_search_edit(c):
+            return (c.ControlTypeName == "EditControl" and not c.IsOffscreen
+                    and any(name in (c.Name or "") for name in names))
+
+        master = _find_by(win, lambda c: c.ClassName == CHAT_MASTER_CLASS, max_depth=20)
+        if master is not None:
+            hit = _find_by(master, is_search_edit, max_depth=20, preorder=True)
+            if hit is not None:
+                return hit
+        # 旧版兼容：排除聊天记录、群成员面板内的搜索输入框。
+        return _find_by(win, lambda c: is_search_edit(c) and not self._in_chat_scope(c))
 
     @staticmethod
     def _in_chat_scope(ctrl) -> bool:
@@ -996,7 +1052,7 @@ class WeChatUIA:
             return None
         # 3) 结构兜底：聊天区里可编辑的 Edit（排除搜索框）
         return _find_by(win, lambda c: (c.ControlTypeName == "EditControl"
-                                        and SEARCH_EDIT_NAME not in (c.Name or "")))
+                                        and not any(name in (c.Name or "") for name in ui_names("search"))))
 
     def current_chat(self) -> Optional[str]:
         if self._win is not None and self._win.ClassName in CHAT_WINDOW_CLASSES:
@@ -1079,12 +1135,14 @@ class WeChatUIA:
                 time.sleep(min(0.2, remaining))
         return None
 
-    def _collect_results(self, keyword: str, settle: float = 1.5) -> List[dict]:
+    def _collect_results(self, keyword: str, settle: float = 1.5,
+                         target_name: Optional[str] = None) -> List[dict]:
         """采集去重后的候选 [{name, section, aid, cell}]。"""
         lst = self._find_search_list()
         if lst is None:
             return []
         deadline = time.time() + settle
+        section_names = {part.casefold(): part for part in ui("section_headers")}
         raw = []
         while time.time() < deadline:
             section = None
@@ -1094,8 +1152,8 @@ class WeChatUIA:
                 aid = c.AutomationId or ""
                 if not aid:
                     head = name.strip()
-                    if head in SECTION_HEADERS:
-                        section = head
+                    if head.casefold() in section_names:
+                        section = section_names[head.casefold()]
                     continue
                 if not aid.startswith(RESULT_AID_PREFIX):
                     continue
@@ -1105,20 +1163,20 @@ class WeChatUIA:
                     "section": section,
                     "aid": aid,
                 })
-            if raw:
+            if raw and (target_name is None or any(r["name"] == target_name for r in raw)):
                 break
             time.sleep(0.2)
 
         kw = keyword.strip()
-        matched = [r for r in raw if r["name"] == kw]
-        if not matched:
+        matched = [r for r in raw if r["name"] == (target_name or kw)]
+        if not matched and target_name is None:
             matched = raw[:]
 
         # 最常使用/最近使用中重复出现的同一 aid 去重
         non_freq = {r["aid"] for r in matched
-                    if r["section"] not in ("最常使用", "最近使用")}
+                    if r["section"] not in ui("frequent_sections")}
         pruned = [r for r in matched
-                  if not (r["section"] in ("最常使用", "最近使用")
+                  if not (r["section"] in ui("frequent_sections")
                           and r["aid"] in non_freq)]
         for i, r in enumerate(pruned):
             r["index"] = i
@@ -1132,6 +1190,8 @@ class WeChatUIA:
         微信搜索框不认 wxid（系统账号），只认昵称/备注/微信号(alias)。
         优先返回直接命中词（原样），再尝试 DB 映射：username 精确 → 昵称/备注/微信号。
         """
+        if is_filehelper(keyword):
+            return list(ui('filehelper_search'))
         candidates = [keyword]
         try:
             from wechatauto.db import WeChatDB
@@ -1159,7 +1219,7 @@ class WeChatUIA:
                                                  SESSION_LIST_AIDS), max_depth=30)
                 is not None
                 or _find_by(win, lambda c: (c.ControlTypeName == "EditControl"
-                                            and SEARCH_EDIT_NAME in (c.Name or "")),
+                                            and any(name in (c.Name or "") for name in ui_names("search"))),
                             max_depth=30) is not None)
 
     def back_to_chat_tab(self, settle: float = 1.0, max_clicks: int = 2,
@@ -1192,7 +1252,7 @@ class WeChatUIA:
             wxlog.debug("未找到 %s，跳不回聊天页", MAIN_TAB_BAR_CLS)
             return False
         item = _find_by(bar, lambda c: (c.ClassName or "") == TAB_ITEM_CLS
-                        and (c.Name or "").strip() == CHAT_TAB_NAME, max_depth=6)
+                        and (c.Name or "").strip() in ui_names("chat_tabs"), max_depth=6)
         if item is None:
             item = _find_by(bar, lambda c: (c.ClassName or "") == TAB_ITEM_CLS,
                             max_depth=6)
@@ -1217,14 +1277,14 @@ class WeChatUIA:
         # 渲染层的 WS_EX_TRANSPARENT 挡掉（见 _click_at 上方注释）。
         for n in range(1, max(1, int(max_clicks)) + 1):
             wxlog.debug("点导航栏「%s」栏第 %d 次，确保主窗回到聊天页/退出当前会话",
-                        CHAT_TAB_NAME, n)
+                        ui("chat_tabs")[0], n)
             if not self._click_ctrl(item):
                 return False
             rhythm.nap(settle)
             if _ready():
                 if n > 1:
                     wxlog.info("点第 %d 次「%s」栏才退出会话（会话列表已渲染）",
-                               n, CHAT_TAB_NAME)
+                               n, ui("chat_tabs")[0])
                 return True
         # 点满还不算退出：窄窗口开着会话时搜索框不在树里，这一步不补点的话
         # open_chat 的搜索框查找会直接失败，报出来的就是「会话打不开」。
@@ -1244,7 +1304,7 @@ class WeChatUIA:
         wxlog.warning("点了 %d 次导航栏「%s」，会话列表和搜索框还是不在树里——"
                       "主窗大概率还开着会话（窄窗口点一次退不出去），"
                       "后面按搜索框/会话列表走的动作会失败",
-                      max(1, int(max_clicks)), CHAT_TAB_NAME)
+                      max(1, int(max_clicks)), ui("chat_tabs")[0])
         return False
 
     def open_chat(self, keyword: str, index: Optional[int] = None,
@@ -1275,9 +1335,11 @@ class WeChatUIA:
         win = self._win
         box = self._search_box(win, expand=True)
         if box is None:
+            wxlog.warning('未找到会话搜索输入框或展开入口')
             return False
 
         keywords = self._resolve_search_keyword(keyword)
+        target_name = ui('filehelper') if is_filehelper(keyword) else None
         results = []
         used_kw = keyword
         for kw in keywords:
@@ -1288,7 +1350,7 @@ class WeChatUIA:
                 if not self._set_text(box, kw):
                     self._paste_into(box, kw, clear=True)
                 rhythm.nap(0.8)
-                got = self._collect_results(kw)
+                got = self._collect_results(kw, target_name=target_name)
                 if got:
                     break
                 rhythm.nap(0.4)
@@ -1298,6 +1360,7 @@ class WeChatUIA:
                 break
 
         if not results:
+            wxlog.warning('搜索结果中未找到可打开的会话')
             return False
 
         if section:
@@ -1320,8 +1383,9 @@ class WeChatUIA:
         time.sleep(0.7)
 
         name = self.current_chat()
-        if name and (name == chosen["name"] or name == used_kw):
+        if name and (name == chosen["name"] or (target_name is None and name == used_kw)):
             return True
+        wxlog.warning('点击搜索结果后未能确认目标会话身份')
         return False
 
     def send_text(self, text: str) -> bool:
@@ -1402,14 +1466,15 @@ class WeChatUIA:
         except Exception:
             return False
         # 菜单里选择 语音/视频 通话项
-        target_name = "视频通话" if video else "语音通话"
+        target_names = ui_names("video_call" if video else "voice_call")
         for _ in range(4):
             try:
-                item = win.MenuItemControl(AutomationId="XMenuItem", Name=target_name)
-                if item.Exists(0.5, 0.2):
-                    self._click_ctrl(item)
-                    time.sleep(0.5)
-                    return True
+                for target_name in target_names:
+                    item = win.MenuItemControl(AutomationId="XMenuItem", Name=target_name)
+                    if item.Exists(0.5, 0.2):
+                        self._click_ctrl(item)
+                        time.sleep(0.5)
+                        return True
             except Exception:
                 pass
             # 菜单可能延迟出现或树重建，重试
@@ -1489,7 +1554,7 @@ class WeChatUIA:
 
     def _poke_menu_item(self):
         # 正文也可能包含「拍一拍」；只认绑定窗口内可见的原生菜单项。
-        return _find_by(self._win, lambda c: (c.Name or '').strip() == '拍一拍'
+        return _find_by(self._win, lambda c: (c.Name or '').strip() in ui_names("poke")
                         and not c.IsOffscreen
                         and (c.ClassName == 'mmui::XMenuView'
                              or (c.ControlTypeName == 'MenuItemControl'
@@ -1506,7 +1571,8 @@ class WeChatUIA:
         """
         try:
             from PIL import ImageGrab as IG
-            img = IG.grab(bbox=(r.left, r.top, r.right, r.bottom))
+            # UIA 矩形使用虚拟桌面绝对坐标；微信位于副屏时主屏截图会返回纯黑。
+            img = IG.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True)
             import numpy as np
             arr = np.array(img.convert("RGB"))
             bg = (arr.max(axis=2) > 235) & ((arr.max(axis=2) - arr.min(axis=2)) < 22)
@@ -1595,7 +1661,7 @@ class WeChatUIA:
                     cn = ch.ClassName or ""
                 except Exception:
                     nm = cn = ""
-                if cn == "mmui::XMenuView" and name_sub in nm:
+                if cn == "mmui::XMenuView" and name_sub.casefold() in nm.casefold():
                     found[0] = ch
                     return
                 walk(ch, d + 1)
@@ -1639,7 +1705,7 @@ class WeChatUIA:
         if pos is None:
             return False
         # UIA 方案
-        item = self._uia_find_menu_item("撤回")
+        item = self._uia_find_menu_item(ui("recall"))
         if item is not None:
             if self._uia_click_menu_item(item):
                 return True
@@ -1660,7 +1726,7 @@ class WeChatUIA:
             res = ScreenOCR.recognize(img)
             for text, x, y, w, h in res:
                 t = (text or "").replace(" ", "")
-                if "撤回" in t or t == "撤回":
+                if ui("recall") in t:
                     cxx, cyy = rhythm.point((x, y, x + w, y + h))
                     self._set_cursor(cxx, cyy)
                     rhythm.nap(0.2)

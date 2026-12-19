@@ -15,6 +15,7 @@ from wechatauto.utils.tools import (
 from .base import BaseUISubWnd
 from wechatauto.param import WxParam, WxResponse
 from wechatauto.logger import wxlog
+from wechatauto.languages import MENU_OPTIONS, get_lang, ui, ui_names
 from pathlib import Path
 from typing import (
     List,
@@ -53,19 +54,20 @@ class UpdateWindow(BaseUISubWnd):
     _win_name: str = "微信"
 
     def __init__(self):
-        wins = GetAllWindows(name=self._win_name, classname=self._win_cls_name)
+        wins = [win for name in ui_names('main_titles')
+                for win in GetAllWindows(name=name, classname=self._win_cls_name)]
         for win in wins:
             self.control = uia.ControlFromHandle(win[0])
             if (
                 (text := self.control.TextControl()).Exists(0)
-                and text.Name == '新版本'
+                and text.Name == ui("update_title")
             ):
                 break
 
     def ignore(self):
         ignore_btn = self.control.ButtonControl(
             ClassName="mmui::XOutlineButton",
-            Name="忽略本次更新"
+            Name=ui("ignore_update")
         )
         if ignore_btn.Exists(0):
             ignore_btn.Click()
@@ -113,10 +115,11 @@ class Menu(BaseUISubWnd):
             options[item].Click()
             return WxResponse.success()
 
-        for c in self.option_controls:
-            if c.Name == item:
-                c.Click()
-                return WxResponse.success()
+        for name in (item, get_lang(MENU_OPTIONS, item)):
+            for c in self.option_controls:
+                if c.Name == name:
+                    c.Click()
+                    return WxResponse.success()
         if self.exists(0):
             self.close()
         return WxResponse.failure(f'未找到选项：{item}')
@@ -136,7 +139,7 @@ class SelectContactWnd(BaseUISubWnd):
         self.control = _find_popup(
             ui_cls_name=self._ui_cls_name,
             win_cls_name=self._win_cls_name,
-            win_name=self._win_name,
+            win_name=ui("forward_title"),
             pid=self.root.pid,
             timeout=timeout,
         )
@@ -184,19 +187,19 @@ class SearchNewFriendWnd(BaseUISubWnd):
     _win_name: str = "添加朋友"
 
     def __init__(self):
-        self.control = find_window_from_root(classname=self._win_cls_name, name=self._win_name)
+        self.control = find_window_from_root(classname=self._win_cls_name, name=ui("add_friend"))
         if self.control:
             self.init()
 
     def init(self):
         self.apply_btn = self.control.ButtonControl(
             AutomationId="fixed_height_v_view.content_v_view.ContactProfileBottomUi.add_friend_button",
-            Name="添加到通讯录",
+            Name=ui("add_contact"),
             ClassName="mmui::XOutlineButton",
             searchDepth=9
         )
-        self.search_edit = self.control.EditControl(ClassName="mmui::XValidatorTextEdit", Name="搜索")
-        self.search_btn = self.control.ButtonControl(ClassName="mmui::XOutlineButton", Name="搜索")
+        self.search_edit = self.control.EditControl(ClassName="mmui::XValidatorTextEdit", Name=ui("search"))
+        self.search_btn = self.control.ButtonControl(ClassName="mmui::XOutlineButton", Name=ui("search"))
 
     def search(self, keyword):
         self.search_edit.SendKeys('{Ctrl}a')
@@ -221,7 +224,7 @@ class WeChatImage(BaseUISubWnd):
     def __init__(self, parent):
         self.parent = parent
         self.root = self.parent.root
-        self.control = find_window_from_root(classname=self._win_cls_name, name=self._win_name)
+        self.control = find_window_from_root(classname=self._win_cls_name, name=ui("preview"))
         if self.control:
             self.init()
 
@@ -258,10 +261,10 @@ class WeChatImage(BaseUISubWnd):
                 if self.control.Exists(0):
                     self.control.SendKeys('{Esc}')
                 return WxResponse.failure('下载超时')
-            if self.control.TextControl(Name="图片过期或已被清理").Exists(0):
+            if self.control.TextControl(Name=ui("expired_image")).Exists(0):
                 return WxResponse.failure('图片过期或已被清理')
             try:
-                self.tools['更多'].Click()
+                self.tools[ui('more')].Click()
                 menu = Menu(self.root)
                 menu.select('复制')
                 if self.type == 'video':

@@ -12,9 +12,15 @@ UI 驱动、DB 解密等需要真机/真库的部分不在本文件范围。
 import hashlib
 import hmac as hmac_mod
 import os
+import shutil
+import sqlite3
 import struct
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -203,6 +209,53 @@ class TestRhythmInvariants(unittest.TestCase):
             self.assertEqual(rhythm.type_gap(), 0.04)  # off 档 = 原始固定值
         finally:
             rhythm.set_profile(old)
+
+
+@unittest.skipUnless(os.name == "nt", "Windows 缓存文件占用")
+class TestDBCacheContention(unittest.TestCase):
+    def test_replace_retries_when_sqlite_reader_holds_cache(self):
+        """模拟监听重建缓存时，发送确认仍持有上一份 SQLite 副本。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.db"
+            cache = Path(tmp) / "message.db"
+            for path, value in ((source, 2), (cache, 1)):
+                conn = sqlite3.connect(path)
+                try:
+                    conn.execute("CREATE TABLE messages (value INT)")
+                    conn.execute("INSERT INTO messages VALUES (?)", (value,))
+                    conn.commit()
+                finally:
+                    conn.close()
+            reader = sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True)
+            reader.execute("SELECT * FROM messages").fetchall()
+            replace = os.replace
+            denied = []
+
+            def replace_after_reader_closes(src, dst):
+                try:
+                    return replace(src, dst)
+                except PermissionError:
+                    denied.append(True)
+                    reader.close()
+                    raise
+
+            database = SimpleNamespace(
+                _keys={"message.db": b"x" * 32}, workdir=tmp,
+                _db_path=lambda rel: str(source), _wal_path=lambda rel: None,
+                _decrypt_file=lambda src, dst, key: shutil.copyfile(src, dst),
+                _check_merged=WeChatDB._check_merged,
+            )
+            try:
+                with patch.object(os, "replace", side_effect=replace_after_reader_closes):
+                    conn = WeChatDB._open_unlocked(database, "message.db")
+                try:
+                    self.assertEqual(conn.execute("SELECT value FROM messages").fetchone()[0], 2)
+                finally:
+                    conn.close()
+                self.assertEqual(denied, [True])
+                self.assertTrue(Path(str(cache) + ".stamp").exists())
+            finally:
+                reader.close()
 
 
 if __name__ == "__main__":

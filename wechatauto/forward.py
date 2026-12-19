@@ -37,21 +37,23 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from wechatauto import rhythm
 from wechatauto.labels import (CHECKBOX_INSET_PX, PICKER_ROW_CLS,
-                               PICKER_SEARCH_ROW_CLS, SEARCH_BOX_NAME,
+                               PICKER_SEARCH_ROW_CLS,
                                LabelOps, _result)
 from wechatauto.logger import wxlog
+from wechatauto.languages import UI_PROFILES, ui, ui_names
 
-FWD_TITLE = "微信发送给"
+# 保留历史文案常量，运行时通过 ui()/ui_names() 选择界面语言。
+FWD_TITLE = UI_PROFILES["cn"]["forward_title"]
 FWD_WIN_CLS = "mmui::SessionPickerWindow"
 CHOSEN_ROW_CLS = "mmui::SPChoiceContactRow"
 TO_LIST_AID = "sp_to_select_contact_list"
-MENU_FORWARD = "转发"               # 界面上是「转发...」，按子串匹配
-BTN_CANCEL = "取消"
+MENU_FORWARD = UI_PROFILES["cn"]["forward"]               # 界面上是「转发...」，按子串匹配
+BTN_CANCEL = UI_PROFILES["cn"]["cancel"]
 AID_CONFIRM = "confirm_btn"
 AID_CANCEL = "cancel_btn"
 LEAVE_INPUT_AID = "leave_message_view.chat_input_field"
-CHOSEN_PREFIX = "移除"              # 已选行的 Name = 「移除<显示名>」
-SEND_COUNT_RE = re.compile(r"分别发送\s*[（(](\d+)[)）]")
+CHOSEN_PREFIX = UI_PROFILES["cn"]["chosen_prefix"]              # 已选行的 Name = 「移除<显示名>」
+SEND_COUNT_RE = UI_PROFILES["cn"]["send_count"]
 
 DEFAULT_CHUNK = 9                   # 一次勾选几个人（用户定的节奏）
 
@@ -63,10 +65,10 @@ def parse_send_button(name: str) -> Tuple[bool, Optional[int]]:
     那颗不可用的按钮。认不出来的文字一律当「不知道有几个人」，不猜。
     """
     nm = (name or "").strip()
-    m = SEND_COUNT_RE.search(nm)
+    m = ui("send_count").search(nm)
     if m:
         return True, int(m.group(1))
-    if nm == "发送":
+    if nm in ui_names("send"):
         return True, 1
     return False, None
 
@@ -76,14 +78,14 @@ class ForwardOps(LabelOps):
 
     # ---------------------------------------------------------------- 开窗
     def _forward_window(self):
-        return self._root(FWD_TITLE)
+        return self._root(ui("forward_title"))
 
     def close_dialog(self, cancel: bool = True) -> bool:
         """把还开着的转发窗收掉（点取消），避免下一次操作撞在旧窗口上。"""
         h, win = self._forward_window()
         if win is None:
             return True
-        btn = (self._find(win, (BTN_CANCEL,), contains=False, cls=None)
+        btn = (self._find(win, ui_names("cancel"), contains=False, cls=None)
                if cancel else None)
         if btn is None:
             btn = self._find_by_aid(win, AID_CANCEL)
@@ -98,10 +100,10 @@ class ForwardOps(LabelOps):
         return uia_driver._find_by(root, lambda c: (
             getattr(c, "AutomationId", "") or "") == aid, max_depth=40)
 
-    def _menu_item(self, want: str = MENU_FORWARD):
+    def _menu_item(self, want: Optional[str] = None):
         """右键菜单里的某一项。菜单物化在主窗子树里（实测 Name=「转发...」）。"""
         try:
-            return self.uia._uia_find_menu_item(want)
+            return self.uia._uia_find_menu_item(want or ui("forward"))
         except Exception as e:
             wxlog.debug("找菜单项 %r 失败：%s", want, e)
             return None
@@ -141,17 +143,17 @@ class ForwardOps(LabelOps):
             if pt is None:
                 return _result(False, "no-message：当前会话里没有可右键的消息行")
         time.sleep(1.0)
-        item = self._menu_item(MENU_FORWARD)
+        item = self._menu_item(ui("forward"))
         if item is None:
             return _result(False, "no-forward-item：右键菜单里没有「%s...」"
-                           % MENU_FORWARD, point=pt)
+                           % ui("forward"), point=pt)
         r = item.BoundingRectangle
         self.uia._click_at(int((r.left + r.right) // 2),
                            int((r.top + r.bottom) // 2))
-        h, win = self._wait_window(FWD_TITLE)
+        h, win = self._wait_window(ui("forward_title"))
         if win is None:
             return _result(False, "no-picker：点了「%s...」但「%s」窗口没出现"
-                           % (MENU_FORWARD, FWD_TITLE))
+                           % (ui("forward"), ui("forward_title")))
         return _result(True, "ok", hwnd=h, win=win, point=pt)
 
     # ---------------------------------------------------------------- 选人
@@ -164,8 +166,8 @@ class ForwardOps(LabelOps):
         out: List[str] = []
         for c in self._rows(win, CHOSEN_ROW_CLS):
             nm = (c.Name or "").strip()
-            if nm.startswith(CHOSEN_PREFIX):
-                who = nm[len(CHOSEN_PREFIX):].strip()
+            if nm.casefold().startswith(ui("chosen_prefix").casefold()):
+                who = nm[len(ui("chosen_prefix")):].strip()
                 if who and who not in out:
                     out.append(who)
         return out
@@ -196,12 +198,12 @@ class ForwardOps(LabelOps):
             return _result(False, "bad-name：没给收件人")
         h, win = self._forward_window()
         if win is None:
-            return _result(False, "no-picker：「%s」窗口不在" % FWD_TITLE)
+            return _result(False, "no-picker：「%s」窗口不在" % ui("forward_title"))
         if name in self.selected(win):
             return _result(True, "already", who=name)
         row = self._find(win, (name,), cls=PICKER_ROW_CLS, contains=False)
         if row is None:
-            box = self._find(win, (SEARCH_BOX_NAME,), contains=False)
+            box = self._find(win, ui_names("search"), contains=False)
             if box is None or not self.uia._set_text(box, name):
                 return _result(False, "no-search：搜不了「%s」" % name, who=name)
             self._searched = name
@@ -247,7 +249,7 @@ class ForwardOps(LabelOps):
         """
         h, win = self._forward_window()
         if win is None:
-            return _result(False, "no-picker：「%s」窗口不在" % FWD_TITLE)
+            return _result(False, "no-picker：「%s」窗口不在" % ui("forward_title"))
         now = self.selected(win)
         ok, n = self.send_state(win)
         if expect is None:

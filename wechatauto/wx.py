@@ -37,6 +37,7 @@ from typing import (
 )
 
 from wechatauto.param import WxParam, WxResponse, PROJECT_NAME
+from wechatauto.languages import configure_language, current_language, is_filehelper, ui_names
 from wechatauto.logger import wxlog
 from wechatauto.utils.lock import uilock
 
@@ -305,7 +306,7 @@ class SessionItem:
 
 def _resolve_wxid(db, name: str) -> str:
     """把会话显示名解析为数据库 wxid；文件传输助手/未知则原样返回。"""
-    if name in ('filehelper', '文件传输助手'):
+    if is_filehelper(name):
         return 'filehelper'
     try:
         for hit in db.search_contact(name):
@@ -340,10 +341,11 @@ def _plain_result(r: dict) -> dict:
 class Chat:
     """聊天窗口实例（基于 GUI + 本地数据库）。"""
 
-    def __init__(self, who: str = None, gui=None, db=None):
+    def __init__(self, who: str = None, gui=None, db=None, language: Optional[str] = None):
         from wechatauto.guia import WeChatGUI
         from wechatauto.db import WeChatDB
 
+        configure_language(language)
         self.who = who or ''
         self._gui = gui or WeChatGUI()
         self._db = db or WeChatDB()
@@ -352,6 +354,11 @@ class Chat:
 
     def __repr__(self):
         return f'<{PROJECT_NAME} - {self.__class__.__name__} object("{self.who}")>'
+
+    @property
+    def language(self) -> str:
+        """当前生效的微信界面语言（自动识别在 UIA 驱动就绪后更新）。"""
+        return getattr(self._gui, 'language', current_language())
 
     def __str__(self):
         return self.who or self.nickname
@@ -687,11 +694,13 @@ class WeChat(Chat, Listener):
             debug: bool = False,
             gui=None,
             db=None,
+            language: Optional[str] = None,
             **kwargs
         ):
         from wechatauto.guia import WeChatGUI
         from wechatauto.db import WeChatDB
 
+        configure_language(language)
         self._gui = gui if gui is not None else WeChatGUI()
         self._db = db or WeChatDB()
         info = self._db.get_self_info()
@@ -715,6 +724,8 @@ class WeChat(Chat, Listener):
         if debug:
             wxlog.set_debug(True)
             wxlog.debug('Debug mode is on')
+            
+        wxlog.info(f'WeChat instance initialized for nickname: {self.nickname}, wxid: {self._wxid}, language: {current_language()}')
 
     # -- 通讯录标签（UIA 控件路线）-----------------------------------------
 
@@ -1343,7 +1354,7 @@ class WeChat(Chat, Listener):
                     btn = _find_descendant(
                         tabbar,
                         lambda c: getattr(c, 'ControlTypeName', '') == 'ButtonControl'
-                                  and (getattr(c, 'Name', '') or '').strip() == '朋友圈',
+                                  and (getattr(c, 'Name', '') or '').strip() in ui_names('moments'),
                     )
                     if btn is not None:
                         btn.Click()
@@ -1394,6 +1405,13 @@ class WeChat(Chat, Listener):
             except Exception as exc:
                 wxlog.debug(f'唤醒 mmui 树失败：{exc!r}')
 
+        if root is not None and WxParam.LANGUAGE == 'auto':
+            try:
+                from wechatauto.uia_driver import WeChatUIA
+                WeChatUIA(hwnd=hwnd)._detect_ui_language(root, hwnd)
+            except Exception as exc:
+                wxlog.debug(f'朋友圈自动识别界面语言失败：{exc!r}')
+
         def _has_timeline() -> bool:
             try:
                 # 页面切换会重排控件树：每次探测都重新锚定根节点，
@@ -1421,11 +1439,11 @@ class WeChat(Chat, Listener):
                     tabbar,
                     lambda c: (getattr(c, 'ClassName', '') == 'mmui::XTabBarItem'
                                or getattr(c, 'ControlTypeName', '') in ('ButtonControl', 'TabItemControl'))
-                              and (getattr(c, 'Name', '') or '').strip() == '发现',
+                              and (getattr(c, 'Name', '') or '').strip() in ui_names('discover'),
                     max_depth=6,
                 )
             if disc is None:
-                disc = _find_descendant(root, lambda c: (getattr(c, 'Name', '') or '').strip() == '发现', max_depth=15)
+                disc = _find_descendant(root, lambda c: (getattr(c, 'Name', '') or '').strip() in ui_names('discover'), max_depth=15)
             if disc is not None:
                 try:
                     disc.Click()
@@ -1452,7 +1470,7 @@ class WeChat(Chat, Listener):
 
         try:
             btn = _find_descendant(root, lambda c: getattr(c, 'ControlTypeName', '') in ('ButtonControl', 'TabItemControl', 'ListItemControl')
-                                   and (getattr(c, 'Name', '') or '').strip() == '朋友圈')
+                                   and (getattr(c, 'Name', '') or '').strip() in ui_names('moments'))
             if btn is not None:
                 btn.Click()
                 _t.sleep(1.0)
@@ -1535,7 +1553,7 @@ class WeChat(Chat, Listener):
         chat = Chat(nickname, self._gui, self._db)
         # _resolve_wxid 对未知名字原样返回（恒真值），故用联系人库精确反查兜底：
         # 昵称/备注都不存在 ⇒ 后续 _run_msg_query 永远查不到表，监听只会静默收不到消息
-        if (nickname not in ('filehelper', '文件传输助手')
+        if (not is_filehelper(nickname)
                 and self._db.username_by_nickname(nickname) is None):
             return WxResponse.failure(f'找不到联系人：{nickname}')
         self.listen[nickname] = (chat, callback)
@@ -1712,18 +1730,12 @@ class WeChat(Chat, Listener):
             str: 成功时返回会话显示名，失败返回 None
         """
         chat = Chat(who, self._gui, self._db)
-        self._gui.open_chat(chat.who)
-        if self._gui.get_input_box():
-            self._current_chat = chat
-            self.who = chat.who
-            self._wxid = chat._wxid
-            return chat.who
-        self._gui.open_chat(chat.who)
-        if self._gui.get_input_box():
-            self._current_chat = chat
-            self.who = chat.who
-            self._wxid = chat._wxid
-            return chat.who
+        for _ in range(2):
+            if self._gui.open_chat(chat.who) and self._gui.get_input_box():
+                self._current_chat = chat
+                self.who = chat.who
+                self._wxid = chat._wxid
+                return chat.who
         return None
 
     # -- 消息读取（委托给当前打开的会话）----------------------------------
@@ -1760,7 +1772,7 @@ class WeChat(Chat, Listener):
             hits = self._db.search_contact(nickname)
         except Exception:
             hits = []
-        if hits or nickname in ('filehelper', '文件传输助手'):
+        if hits or is_filehelper(nickname):
             return chat
         return None
 
@@ -1869,7 +1881,7 @@ class WeChat(Chat, Listener):
         menu_item = None
         for c, _d in _uia.WalkControl(main, maxDepth=22):
             if (c.ClassName or "") == "mmui::XMenuView" \
-                    and (c.Name or "").strip() == "独立窗口显示":
+                    and (c.Name or "").strip() in ui_names('separate_window'):
                 menu_item = c
                 break
         if menu_item is None:

@@ -51,6 +51,7 @@ import wave
 import xml.etree.ElementTree as ET
 from typing import List, Optional, Tuple
 from wechatauto.logger import wxlog
+from wechatauto.languages import FILEHELPER_NAMES, UI_PROFILES, SYSTEM_DIALOG, ui, ui_names
 
 V1_MAGIC = b"\x07\x08\x05\x56\x02\x05"
 V2_MAGIC = b"\x07\x08\x56\x32\x08\x07"
@@ -628,8 +629,8 @@ class MediaDownloader:
     # 预览窗里那颗缩放切换键的两个状态名（同一颗按钮，Name 随显示状态变）：
     #   「图片原始大小」  = 当前是缩放显示，点它会去要/显示原件（可能触发下载）
     #   「图片适应窗口大小」= 原件已经在显示中，点它只会缩回去，不该点
-    ZOOM_REQUEST = "图片原始大小"
-    ZOOM_SHOWN = "图片适应窗口大小"
+    ZOOM_REQUEST = UI_PROFILES["cn"]["image_original"]
+    ZOOM_SHOWN = UI_PROFILES["cn"]["image_fit"]
 
     def _image_files(self, user: str, md5: str) -> dict:
         """这条图片在本机有哪几档副本：``{tier: (path, bytes)}``，缺的档不出现。
@@ -783,7 +784,7 @@ class MediaDownloader:
                 kind = self._UI_ROW_KIND.get(ch.ClassName or "")
                 if kind is None:
                     continue
-                if kind == "image" and (ch.Name or "") != "图片":
+                if kind == "image" and (ch.Name or "") not in ui_names("image"):
                     continue      # 引用卡片等也用这个类名，但不是图片气泡
                 r = ch.BoundingRectangle
                 cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
@@ -962,7 +963,7 @@ class MediaDownloader:
     #      在它**里面一层**。
     # 只按直接子节点的类名筛的话，第 ② 种永远找不到——于是「图片原始大小」按钮
     # 一次都没被点过，看起来就像「点击不对 / 比例错了」。
-    _PREVIEW_TITLES = ("图片和视频",)
+    _PREVIEW_TITLES = UI_PROFILES["cn"]["image_preview_titles"]
 
     @staticmethod
     def _window_available(h) -> bool:
@@ -1001,7 +1002,7 @@ class MediaDownloader:
             inner = None
             if "PreviewWindow" in cls:
                 inner = w
-            elif (w.Name or "").strip() in MediaDownloader._PREVIEW_TITLES \
+            elif (w.Name or "").strip() in ui_names("image_preview_titles") \
                     and cls.startswith("Qt"):
                 try:
                     kids = w.GetChildren()
@@ -1186,7 +1187,7 @@ class MediaDownloader:
             return None
 
     def _wxgf_to_jpg(self, data: bytes) -> Optional[bytes]:
-        """用 ffmpeg 把 wxgf 内的 HEVC 裸流转码为 jpg。失败返回 None。"""
+        """用 ffmpeg 取 wxgf 内的实际图像帧，跳过前置的单色透明度蒙版。"""
         exe = self._ffmpeg_exe()
         if exe is None:
             return None
@@ -1197,19 +1198,30 @@ class MediaDownloader:
         import tempfile
         with tempfile.TemporaryDirectory() as td:
             src = os.path.join(td, "in.hevc")
-            dst = os.path.join(td, "out.jpg")
+            dst = os.path.join(td, "out-%02d.jpg")
             with open(src, "wb") as f:
                 f.write(hevc)
             try:
+                # 部分 wxgf 先放一帧 gray（透明度蒙版），再放 yuv420p 彩色帧。
+                # 直接 -frames:v 1 会把全白蒙版当成图片；showinfo 记录转换前的
+                # 像素格式，统一转换后的输出格式避免第二帧也被编码成灰度图。
                 r = subprocess.run(
-                    [exe, "-y", "-v", "error", "-i", src, "-frames:v", "1", dst],
+                    [exe, "-y", "-hide_banner", "-v", "info", "-i", src,
+                     "-vf", "showinfo,format=yuvj420p", "-frames:v", "4", dst],
                     capture_output=True, timeout=30,
                 )
             except Exception:
                 return None
             if r.returncode == 0:
+                frames = sorted(glob.glob(os.path.join(td, "out-*.jpg")))
+                if not frames:
+                    return None
+                formats = re.findall(rb"\bn:\s*\d+[^\r\n]*?\bfmt:(\S+)", r.stderr)
+                # 正常彩色图保留首帧；含蒙版的图取首个非单色帧。
+                selected = next((path for path, fmt in zip(frames, formats)
+                                 if not fmt.startswith((b"gray", b"mono"))), frames[0])
                 try:
-                    with open(dst, "rb") as f:
+                    with open(selected, "rb") as f:
                         out = f.read()
                     return out if out[:3] == b"\xff\xd8\xff" else None
                 except OSError:
@@ -1346,7 +1358,7 @@ class MediaDownloader:
         from .guia import WeChatGUI
         from .uia_driver import WeChatUIA
 
-        names = (display, "文件传输助手", "File Transfer") if user == "filehelper" else (display,)
+        names = (display, *FILEHELPER_NAMES) if user == "filehelper" else (display,)
         try:
             gui = WeChatGUI()
             hwnd = gui.main_hwnd
@@ -1418,7 +1430,7 @@ class MediaDownloader:
             gui._input.real_click(x, y)
             return True
 
-        save = self._find_preview_button(control, ("保存", "Save"))
+        save = self._find_preview_button(control, ui_names("save"))
         if save is None or not click(save.BoundingRectangle, preview):
             return None
         until = time.monotonic() + 4.0
@@ -1630,7 +1642,7 @@ class MediaDownloader:
                     if MediaDownloader._window_available(
                             getattr(ctrl, "NativeWindowHandle", 0)) and \
                             MediaDownloader._find_button(
-                                ctrl, lambda n: n.startswith("保存")) is not None:
+                                ctrl, lambda n: n.startswith(SYSTEM_DIALOG["save"])) is not None:
                         return ctrl
                     return None
                 for kid in ctrl.GetChildren():
@@ -1645,7 +1657,7 @@ class MediaDownloader:
             try:
                 cls, name = w.ClassName or "", (w.Name or "").strip()
                 if cls == "#32770" or "PreviewWindow" in cls or (
-                        name in MediaDownloader._PREVIEW_TITLES and cls.startswith("Qt")):
+                        name in ui_names("image_preview_titles") and cls.startswith("Qt")):
                     got = find_dialog(w)
                     if got is not None:
                         return got
@@ -1655,7 +1667,7 @@ class MediaDownloader:
 
     # 「保存」对话框里**不能往里写值**的那几颗 Edit：文件格式选择器（保存类型:）里面
     # 也有一颗 Edit，实机就把目标路径写进过那儿；右上角搜索栏也是 Edit。
-    _BAD_EDIT_WORDS = ("类型", "格式", "搜索", "地址")
+    _BAD_EDIT_WORDS = SYSTEM_DIALOG["other_edits"]
 
     @staticmethod
     def _find_button(ctrl, pred, max_depth=14, _d=0):
@@ -1758,7 +1770,7 @@ class MediaDownloader:
                 blob = (e.Name or "") + " " + cls
             except Exception:
                 blob = ""
-            if any(w in blob for w in MediaDownloader._BAD_EDIT_WORDS):
+            if any(w.casefold() in blob.casefold() for w in MediaDownloader._BAD_EDIT_WORDS):
                 # 「保存类型」那颗下拉框里也有一颗 Edit（当前格式就显示在那儿）。
                 # 实机撞到过：文件名框没认出来、值写进了格式选择器，保存当然没发生。
                 continue
@@ -1778,7 +1790,7 @@ class MediaDownloader:
         ``ComboBoxControl(Name='文件名:')``，真正可写值的是它里面那个
         ``EditControl(Name='文件名:')``，所以命中容器之后还要再往里找 Edit。
         """
-        hit = MediaDownloader._find_by_name(dlg, lambda n: "文件名" in n)
+        hit = MediaDownloader._find_by_name(dlg, lambda n: any(key.casefold() in n.casefold() for key in SYSTEM_DIALOG["file_name"]))
         if hit is not None:
             if "Edit" in (hit.ControlTypeName or ""):
                 return hit
@@ -1791,7 +1803,7 @@ class MediaDownloader:
         """在「保存」对话框里填完整路径并点 ``保存(S)``：ValuePattern + UIA Invoke，
         **不发键盘**。填不进/找不到按钮返回 False（调用方负责点「取消」收尾）。"""
         edit = self._file_name_edit(dlg)
-        btn = self._dialog_button(dlg, ("保存", "Save"))
+        btn = self._dialog_button(dlg, SYSTEM_DIALOG["save"])
         if edit is None or btn is None:
             return False
         try:
@@ -1807,7 +1819,7 @@ class MediaDownloader:
     @staticmethod
     def _cancel_save_dialog(dlg):
         """点「取消」收尾：模态框不关掉会一直挡着预览窗，后面每张都失败。"""
-        btn = MediaDownloader._dialog_button(dlg, ("取消", "Cancel"))
+        btn = MediaDownloader._dialog_button(dlg, SYSTEM_DIALOG["cancel"])
         if btn is None:
             return False
         return MediaDownloader._activate_control(btn)
@@ -1831,8 +1843,8 @@ class MediaDownloader:
 
     def _click_zoom_to_load(self, win):
         """点预览窗的「图片原始大小」，让原件进入显示（下一次「保存」才是原件）。"""
-        btn = self._find_preview_button(win, (self.ZOOM_REQUEST, self.ZOOM_SHOWN))
-        if btn is None or (btn.Name or "").strip() != self.ZOOM_REQUEST:
+        btn = self._find_preview_button(win, (*ui_names("image_original"), *ui_names("image_fit")))
+        if btn is None or (btn.Name or "").strip() not in ui_names("image_original"):
             return False
         try:
             btn.Click()
@@ -1921,7 +1933,7 @@ class MediaDownloader:
 
     def _save_once(self, win, target, deadline, t0):
         """点一次「保存」并处理对话框。返回写出的字节数，没拿到返回 ``None``。"""
-        btn = self._find_preview_button(win, "保存")
+        btn = self._find_preview_button(win, ui_names("save"))
         if btn is None:
             wxlog.debug("预览窗里没有「保存」按钮，保存兜底跳过")
             return None
@@ -2000,7 +2012,7 @@ class MediaDownloader:
                     if dlg is None:
                         break
                     if self._file_name_edit(dlg) is not None and \
-                            self._dialog_button(dlg, ("保存", "Save")) is not None:
+                            self._dialog_button(dlg, SYSTEM_DIALOG["save"]) is not None:
                         break
                     if time.time() >= ready_until:
                         break
@@ -2008,7 +2020,7 @@ class MediaDownloader:
                 if dlg is None:
                     continue
                 if self._file_name_edit(dlg) is None or \
-                        self._dialog_button(dlg, ("保存", "Save")) is None:
+                        self._dialog_button(dlg, SYSTEM_DIALOG["save"]) is None:
                     wxlog.warning("「保存」对话框已出现，但文件名框/保存按钮一直没渲染出来")
                     self._cancel_save_dialog(self._save_dialog() or dlg)
                     return None
@@ -2992,7 +3004,7 @@ class MediaDownloader:
                                  if h not in before]
                         for _h, w in fresh:
                             b = self._find_preview_button(
-                                w, (self.ZOOM_REQUEST, self.ZOOM_SHOWN))
+                                w, (*ui_names("image_original"), *ui_names("image_fit")))
                             if b is not None:
                                 preview_win, btn = w, b
                                 break
@@ -3012,7 +3024,7 @@ class MediaDownloader:
                 # 缩放键只在「当前是适应窗口、点一下要看原始大小」时才有意义；
                 # Name 已经是「图片适应窗口大小」说明原件就在显示中，再点只会缩回去。
                 zoom_name = (btn.Name or "").strip() if btn is not None else ""
-                if zoom_name == self.ZOOM_REQUEST:
+                if zoom_name in ui_names("image_original"):
                     try:
                         btn.Click()
                     except Exception:
@@ -3023,7 +3035,7 @@ class MediaDownloader:
                         inp.real_click(zx, zy)
                 else:
                     wxlog.debug("预览窗缩放键状态=%r（不是「%s」），不点它，等本机出现那一档",
-                                zoom_name or "没有这颗按钮", self.ZOOM_REQUEST)
+                                zoom_name or "没有这颗按钮", ui("image_original"))
 
                 got = self._wait_tier(user, md5, min_bytes,
                                       min(deadline, time.time() + max(5.0, timeout / 3.0)),

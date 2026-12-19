@@ -863,6 +863,8 @@ D:\微信文件\xwechat_files\<wxid>_xxxx\db_storage\
 
 ## 三、快速开始
 
+微信界面语言默认自动识别。英文界面可使用 `WeChat(language="en")`，或在初始化前设置 `WxParam.LANGUAGE = "en"`。支持 `auto`、`cn`、`cn_t`、`en`，设置在同一 Python 进程内生效。通过 `wx.language` 查看当前生效语言。
+
 ### 3.1 安装
 
 ```bash
@@ -1102,7 +1104,7 @@ quick_send('你好', '文件传输助手', verify=True)
 quick_send_file(r'D:\资料\报告.pdf', '文件传输助手')
 ```
 
-> 注意：OCR 需要系统语言包含中文（`Windows.Media.Ocr`）。
+> 注意：OCR 需要系统安装相应语言的 Windows 识别器（`Windows.Media.Ocr`），英文界面优先使用英文识别器。
 
 ---
 

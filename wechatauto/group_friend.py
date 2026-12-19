@@ -43,23 +43,24 @@ from wechatauto.labels import (
     VK_V,
 )
 from wechatauto.logger import wxlog
+from wechatauto.languages import UI_PROFILES, ui, ui_names
 
 QT_SHELL_CLS = "Qt51514QWindowIcon"
 PANEL_CLS = "mmui::ChatRoomMemberInfoView"
-INFO_BTN_NAME = "聊天信息"
-SEARCH_BOX_NAME = "搜索"
+INFO_BTN_NAME = UI_PROFILES["cn"]["chat_info"]
+SEARCH_BOX_NAME = UI_PROFILES["cn"]["search"]
 RESULT_ROW_CLS = "mmui::XTableCell"
 PROFILE_POP_CLS = "mmui::ProfileUniquePop"
-ADD_BTN_NAME = "添加到通讯录"
+ADD_BTN_NAME = UI_PROFILES["cn"]["add_contact"]
 ADD_BTN_AID = "add_friend_button"
-FRIEND_BTN_NAME = "发消息"
+FRIEND_BTN_NAME = UI_PROFILES["cn"]["send_message"]
 FRIEND_BTN_AID = "foot_button_view.chat_img_button"
-SEND_BTN_NAME = "发送"
+SEND_BTN_NAME = UI_PROFILES["cn"]["send"]
 # 实测（微信 4.1.15.53，2026-10-23 真机）：好友申请框
 # mmui::VerifyFriendWindow（标题「申请添加朋友」）底部是「确定/取消」两颗，
 # **没有「发送」**；旧版本是「发送」。两处都认，防止改版又断。
-SEND_BTN_NAMES = (SEND_BTN_NAME, "确定")
-REQUEST_HINT = "发送添加朋友申请"
+SEND_BTN_NAMES = (SEND_BTN_NAME, UI_PROFILES["cn"]["ok"])
+REQUEST_HINT = UI_PROFILES["cn"]["friend_request"]
 
 
 class GroupAddFriendOps(LabelOps):
@@ -180,9 +181,9 @@ class GroupAddFriendOps(LabelOps):
         panel = self._find(win, (), cls=PANEL_CLS)
         if panel is not None:
             return _result(True, "ok", already=True)
-        btn = self._find(win, (INFO_BTN_NAME,), cls="mmui::XButton", contains=False)
+        btn = self._find(win, ui_names("chat_info"), cls="mmui::XButton", contains=False)
         if btn is None:
-            return _result(False, "no-button：找不到标题栏「%s」按钮" % INFO_BTN_NAME)
+            return _result(False, "no-button：找不到标题栏「%s」按钮" % ui("chat_info"))
         r = self._click(win.NativeWindowHandle, btn)
         if not r["ok"]:
             return r
@@ -192,7 +193,7 @@ class GroupAddFriendOps(LabelOps):
             if panel is not None:
                 return _result(True, "ok", already=False)
             rhythm.nap(0.2)
-        return _result(False, "no-panel：点了「%s」但群成员面板没出来" % INFO_BTN_NAME)
+        return _result(False, "no-panel：点了「%s」但群成员面板没出来" % ui("chat_info"))
 
     # ------------------------------------------------------------------ 搜索
     def _type_text(self, ctrl, text: str) -> bool:
@@ -207,7 +208,7 @@ class GroupAddFriendOps(LabelOps):
             return False
 
     def _panel_box(self, panel):
-        return self._find(panel, (SEARCH_BOX_NAME,), cls="XValidatorTextEdit",
+        return self._find(panel, ui_names("search"), cls="XValidatorTextEdit",
                           contains=False)
 
     def search_member(self, panel, member: str) -> Dict:
@@ -273,9 +274,9 @@ class GroupAddFriendOps(LabelOps):
 
     def card_state(self, card) -> Dict:
         """读资料卡底部按钮。add=可加好友，friend=已是好友，两者都没有=认不出。"""
-        add = self._find(card, (ADD_BTN_NAME,), cls="mmui::ProfileBottomButton",
+        add = self._find(card, ui_names("add_contact"), cls="mmui::ProfileBottomButton",
                          contains=False)
-        friend = self._find(card, (FRIEND_BTN_NAME,), cls="mmui::ProfileBottomButton",
+        friend = self._find(card, ui_names("send_message"), cls="mmui::ProfileBottomButton",
                             contains=False)
         if add is None:
             add = self._find_by_aid(card, ADD_BTN_AID)
@@ -321,7 +322,7 @@ class GroupAddFriendOps(LabelOps):
                     continue
                 if cls not in seen:
                     seen.append(cls)
-                if self._find(ctrl, SEND_BTN_NAMES, cls="Button",
+                if self._find(ctrl, (*ui_names("send"), *ui_names("ok")), cls="Button",
                               contains=False) is not None:
                     return hwnd, ctrl, seen
                 if fallback is None and self._looks_like_request(ctrl):
@@ -331,7 +332,7 @@ class GroupAddFriendOps(LabelOps):
             return fallback[0], fallback[1], seen
         # 兜底：申请框可能就是把资料卡那块内容换掉（同一颗窗）
         if card is not None:
-            btn = self._find(card, SEND_BTN_NAMES, cls="Button", contains=False)
+            btn = self._find(card, (*ui_names("send"), *ui_names("ok")), cls="Button", contains=False)
             if btn is not None:
                 return card_hwnd, card, seen
         return None, None, seen
@@ -341,11 +342,11 @@ class GroupAddFriendOps(LabelOps):
         try:
             if (any(k in (ctrl.ClassName or "") for k in
                        ("AddFriend", "FriendRequest", "VerifyFriend"))
-                    or any(k in (ctrl.Name or "") for k in ("添加朋友", "好友申请"))):
+                    or any(k in (ctrl.Name or "") for k in ui("friend_dialog"))):
                 return True
         except Exception:
             pass
-        return self._find(ctrl, (REQUEST_HINT,), cls="Edit", contains=False) is not None
+        return self._find(ctrl, ui_names("friend_request"), cls="Edit", contains=False) is not None
 
     def send_request(self, message: Optional[str] = None) -> Dict:
         """找申请框 → （可选）填留言 → 点提交（「确定」，老版本「发送」）。"""
@@ -378,7 +379,7 @@ class GroupAddFriendOps(LabelOps):
             if not self._type_text(edit, message):
                 return _result(False, "type-failed：留言没贴进去")
             rhythm.nap(0.3)
-        send = self._find(dlg, SEND_BTN_NAMES, cls="Button", contains=False)
+        send = self._find(dlg, (*ui_names("send"), *ui_names("ok")), cls="Button", contains=False)
         if send is None:
             return _result(False, "no-send：申请框里找不到提交按钮（确定/发送）",
                            windows=seen)

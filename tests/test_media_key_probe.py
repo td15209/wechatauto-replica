@@ -2,6 +2,8 @@
 
 import struct
 import json
+import io
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -11,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from PIL import Image
 
 from wechatauto.media import MediaDownloader, V1_MAGIC, V2_MAGIC
 
@@ -129,6 +132,44 @@ class ImageKeyProbeTests(unittest.TestCase):
                 patch.object(self.downloader, "_persist_key"), ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda file: self.downloader.decrypt_image(str(file)), [first, second]))
         self.assertEqual(results, [self.plain, self.plain])
+
+
+class WXGFDecodeTests(unittest.TestCase):
+    def test_color_frame_after_grayscale_alpha_mask(self):
+        """模拟微信 wxgf 把全白透明度蒙版放在彩色 HEVC 图像之前。"""
+        exe = MediaDownloader._ffmpeg_exe()
+        if not exe:
+            self.skipTest("ffmpeg 不可用")
+        encoders = subprocess.run([exe, "-hide_banner", "-encoders"],
+                                  capture_output=True, timeout=15)
+        if b"libx265" not in encoders.stdout:
+            self.skipTest("ffmpeg 没有 libx265 编码器")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            streams = []
+            for name, image, pixfmt in (
+                ("mask", Image.new("L", (64, 64), 255), "gray"),
+                ("color", Image.new("RGB", (64, 64), (180, 30, 20)), "yuv420p"),
+            ):
+                src = root / (name + ".png")
+                dst = root / (name + ".hevc")
+                image.save(src)
+                subprocess.run([exe, "-y", "-v", "error", "-i", str(src),
+                                "-frames:v", "1", "-c:v", "libx265",
+                                "-pix_fmt", pixfmt, "-x265-params",
+                                "pools=1:frame-threads=1:log-level=error",
+                                "-f", "hevc", str(dst)],
+                               capture_output=True, timeout=30, check=True)
+                streams.append(dst.read_bytes())
+            downloader = object.__new__(MediaDownloader)
+            for data in (b"wxgf" + streams[0] + streams[1], b"wxgf" + streams[1]):
+                with self.subTest(mask_first=len(data) > len(streams[1]) + 4):
+                    jpg = downloader._wxgf_to_jpg(data)
+                    self.assertIsNotNone(jpg)
+                    with Image.open(io.BytesIO(jpg)) as result:
+                        red, green, blue = result.convert("RGB").getpixel((32, 32))
+                        self.assertGreater(red, green + 80)
+                        self.assertGreater(red, blue + 80)
 
 
 if __name__ == "__main__":

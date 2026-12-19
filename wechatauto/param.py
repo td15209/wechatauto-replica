@@ -4,8 +4,8 @@ import os
 PROJECT_NAME = 'wechatauto'
 
 class WxParam:
-    # 语言设置
-    LANGUAGE: Literal['cn', 'cn_t', 'en'] = 'cn'
+    # 微信界面语言；auto 从主窗口导航控件识别，无法识别时使用简体中文。
+    LANGUAGE: Literal['auto', 'cn', 'cn_t', 'en'] = 'auto'
 
     # 是否启用日志文件
     ENABLE_FILE_LOGGER: bool = True
@@ -63,7 +63,7 @@ class WxParam:
     #   侧栏会话查找 / 搜索下拉点选 / 「发送」按钮兜底 / 朋友圈元素 / 转发菜单。
     # 影响面：发送主路径（UIA）不受影响；像素探针类判断（输入框定位、
     # 面板非空白、高亮行检测）不依赖 OCR，仍然可用。
-    ENABLE_OCR: bool = True
+    ENABLE_OCR: bool = False
 
 class WxResponse(dict):
     def __init__(self, status: str, message: str, data: dict = None):

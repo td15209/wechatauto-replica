@@ -3,6 +3,7 @@ from .base import (
     HumanMessage,
 )
 from wechatauto import uia
+from wechatauto.languages import ui
 from wechatauto.utils import uilock
 from wechatauto.param import (
     WxParam,
@@ -49,7 +50,7 @@ class QuoteMessage(BaseMessage):
         ):
         super().__init__(control, parent, additonal_attr)
         self.content, self.quote_nickname, self.quote_content = \
-            re.findall(self.repattern, self.content, re.DOTALL)[0]
+            re.findall(ui("quote_pattern"), self.content, re.DOTALL)[0]
 
 
 class VoiceMessage(BaseMessage):

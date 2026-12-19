@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
 from wechatauto.logger import wxlog
+from wechatauto.languages import ui
 from wechatauto.moment import MomentDB
 
 __all__ = ["MomentObserver"]
@@ -155,7 +157,8 @@ class MomentObserver:
             except Exception:
                 raw = ""
             parts = [p.strip() for p in raw.split(" | ")
-                     if p.strip() and "评论" not in p and "余下" not in p]
+                     if p.strip() and ui('comment') not in p
+                     and not re.match(ui('remaining'), p.strip(), re.I)]
             out.append({
                 "publisher": parts[0][:30] if parts else "",
                 "text": " | ".join(parts[1:])[:200],

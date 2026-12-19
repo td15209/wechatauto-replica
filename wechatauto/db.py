@@ -1931,7 +1931,17 @@ class WeChatDB:
                         best_applied = -1          # 标记：本轮未合并 WAL
                         wxlog.warning('WAL 合并失败（微信持续写入），改用仅主库快照'
                                       '（可能缺少最近消息）: %s' % rel)
-                os.replace(best, dst)
+                # Windows 上 SQLite 只读连接仍会占用旧缓存文件，发送落库确认与
+                # 监听同时读库时可能短暂阻止原子替换。等待连接释放后再提交快照，
+                # 替换成功前不更新 stamp，避免误把旧副本标记为最新。
+                for attempt in range(6):
+                    try:
+                        os.replace(best, dst)
+                        break
+                    except PermissionError:
+                        if attempt == 5:
+                            raise
+                        time.sleep(0.1 * 2 ** attempt)
                 applied = best_applied
                 os.makedirs(os.path.dirname(stamp), exist_ok=True)
                 with open(stamp, "w") as f:
@@ -2740,7 +2750,7 @@ class WeChatDB:
             conn = self._open(rel)
             try:
                 rows = conn.execute(
-                    "SELECT username, nick_name, remark FROM contact "
+                    "SELECT username, nick_name, remark, alias FROM contact "
                     "WHERE nick_name LIKE ? OR remark LIKE ? OR username LIKE ? "
                     "OR alias LIKE ? LIMIT 50",
                     ("%" + keyword + "%",) * 4,
@@ -2752,6 +2762,7 @@ class WeChatDB:
                     "username": r["username"],
                     "nick_name": r["nick_name"],
                     "remark": r["remark"],
+                    "alias": r["alias"],
                 })
             break
         return results
@@ -3581,7 +3592,7 @@ class Listener:
             try:
                 self._poll_once()
             except Exception as exc:  # 单次轮询失败不终止监听
-                sys.stderr.write("listener poll error: %r\n" % exc)
+                wxlog.warning("listener poll error: %r", exc, exc_info=True)
             self._stop.wait(self.interval)
 
     def _poll_once(self) -> None:
@@ -3596,7 +3607,13 @@ class Listener:
             # 起读点 = 已确认水位 与 已分派未确认边界 的较大值：
             # 回调成功前既不推进水位，也不重复分派同一条消息
             since = max(self._watermark.get(user, 0), self._inflight.get(user, 0))
-            msgs = self.db.get_new_messages(user, since_seq=since)
+            try:
+                msgs = self.db.get_new_messages(user, since_seq=since)
+            except PermissionError as exc:
+                # 当前会话的缓存仍被占用时保留水位，下轮继续读取，其余会话照常轮询。
+                wxlog.warning("listener poll error: %r (user=%s)", exc, user,
+                              exc_info=True)
+                continue
             if not msgs:
                 continue
             last_seq = msgs[-1]["sort_seq"]

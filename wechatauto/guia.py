@@ -59,6 +59,8 @@ from PIL import Image
 from wechatauto import rhythm
 from wechatauto.logger import wxlog
 from wechatauto.param import WxResponse, WxParam
+from wechatauto.languages import (MAIN_TITLE_HINTS, UI_PROFILES, configure_language,
+                                 current_language, detect_language, is_filehelper, ui, ui_names)
 
 # ---------------------------------------------------------------------------
 # DPI：模块加载时立即设为 PER_MONITOR_AWARE_V2，保证后续所有
@@ -151,7 +153,7 @@ class MOUSE_INPUT(ctypes.Structure):
 # 主窗口：Qt51514QWindowIcon；渲染子窗口：MMUIRenderSubWindow /
 # MMUIRenderSubWindowHW / 未来其他后缀。按前缀识别可覆盖全部已知/未知变体。
 WX_MAIN_WIN_CLASS_PREFIX = "Qt51514QWindowIcon"
-WX_MAIN_WIN_TITLE = "微信"
+WX_MAIN_WIN_TITLE = UI_PROFILES['cn']['main_title']
 WX_RENDER_WIN_CLASS_PREFIX = "MMUIRenderSubWindow"
 
 # 布局比例常量（相对渲染窗口尺寸，跨分辨率自适应）
@@ -198,7 +200,7 @@ NAME_COL_MIN_RATIO = 0.25
 # 联合判断，避免 Qt 升级改名（Qt51514 → Qt6xxx）后主窗口定位失效。
 PROCESS_NAME = 'weixin.exe'              # 微信进程名（小写）
 MIN_WINDOW_SIZE = 800                    # 主窗口最小边长（像素），小于此视为非主窗
-MAIN_TITLE_KEYWORDS = ('微信', 'Weixin', 'WeChat')
+MAIN_TITLE_KEYWORDS = MAIN_TITLE_HINTS
 
 # 布局校准配置目录：~/.wechatauto/layout-<机器标识>.json
 LAYOUT_CONFIG_DIR = os.path.join(os.path.expanduser('~'), '.wechatauto')
@@ -460,6 +462,8 @@ class ScreenOCR:
                            'winrt-runtime 与 winrt-Windows.Media.Ocr 等分包）')
             return []
         OcrEngine, BitmapDecoder, StorageFile = mods
+        english = current_language() == 'en'
+        ocr_languages = tuple(tag.lower() for tag in ui('ocr_languages'))
 
         async def _run() -> List[Tuple[str, int, int, int, int]]:
             # 每次唯一临时文件：固定名在并发 OCR（发送校验 × 朋友圈观察）时会互相覆盖
@@ -473,16 +477,37 @@ class ScreenOCR:
                     dec = await BitmapDecoder.create_async(s)
                     bmp = await dec.get_software_bitmap_async()
                     eng = OcrEngine.try_create_from_user_profile_languages()
+                    # 优先使用界面语言对应的识别器，未安装时沿用系统识别器。
+                    try:
+                        for language in OcrEngine.available_recognizer_languages:
+                            tag = language.language_tag.lower()
+                            if any(tag == prefix or tag.startswith(prefix + '-') for prefix in ocr_languages):
+                                eng = OcrEngine.try_create_from_language(language) or eng
+                                break
+                    except Exception:
+                        pass
                     if eng is None:
                         return []
                     res = await eng.recognize_async(bmp)
                     out = []
                     for line in res.lines:
-                        text = line.text.replace(' ', '')
+                        text = line.text.strip()
+                        if not english:
+                            text = text.replace(' ', '')
                         if not text:
                             continue
-                        r = line.words[0].bounding_rect
-                        out.append((text, int(r.x), int(r.y), int(r.width), int(r.height)))
+                        rects = [word.bounding_rect for word in line.words]
+                        if not rects:
+                            continue
+                        if english:
+                            left = min(r.x for r in rects)
+                            top = min(r.y for r in rects)
+                            right = max(r.x + r.width for r in rects)
+                            bottom = max(r.y + r.height for r in rects)
+                            out.append((text, int(left), int(top), int(right - left), int(bottom - top)))
+                        else:
+                            r = rects[0]
+                            out.append((text, int(r.x), int(r.y), int(r.width), int(r.height)))
                     return out
                 finally:
                     s.close()
@@ -516,7 +541,8 @@ class WeChatGUI:
     """
 
     def __init__(self, title: str = WX_MAIN_WIN_TITLE, hwnd: int = None,
-                 calibrate: bool = False):
+                 calibrate: bool = False, language: Optional[str] = None):
+        configure_language(language)
         self._input = WinInput()
         self._sidebar_ratio = SIDEBAR_RATIO
         self._portrait_sidebar_ratio = PORTRAIT_SIDEBAR_RATIO
@@ -526,6 +552,9 @@ class WeChatGUI:
         self.main_hwnd = hwnd or self._find_main_window(title)
         if not self.main_hwnd:
             raise RuntimeError('未找到微信主窗口，请确认微信已登录并运行')
+        title_buf = ctypes.create_unicode_buffer(256)
+        self._input._user32.GetWindowTextW(self.main_hwnd, title_buf, 256)
+        detect_language(title=title_buf.value)
         self.render_hwnd = self._find_render_window(self.main_hwnd)
         if not self.render_hwnd:
             # 找不到渲染子窗口（Qt 改版等）→ 直接用主窗口矩形计算坐标
@@ -548,6 +577,15 @@ class WeChatGUI:
         wxlog.info(
             f'WeChatGUI 初始化成功：hwnd={self.main_hwnd}, '
             f'render={self.render_hwnd}, rect={self.render_rect}')
+
+    @property
+    def language(self) -> str:
+        """当前生效的微信界面语言；自动模式按需初始化 UIA。"""
+        if WxParam.LANGUAGE == 'auto':
+            engine = self._get_uia()
+            if engine is not None:
+                return engine.language
+        return current_language()
 
     # ------------------------------------------------------------------
     # 窗口定位
@@ -743,7 +781,9 @@ class WeChatGUI:
                 lines = self.ocr((0, 0, self.render_w, self.render_h))
                 for text, x, y, w, h in lines:
                     t = (text or '').strip()
-                    if '搜索' in t and x < self.render_w * 0.35 \
+                    if x < self.render_w * 0.35 and y < self.render_h * 0.3:
+                        detect_language([t])
+                    if ui('search') in t and x < self.render_w * 0.35 \
                             and y < self.render_h * 0.3:
                         cx = x + w // 2
                         ratio = (cx / 0.28) / self.render_w
@@ -810,7 +850,7 @@ class WeChatGUI:
                 except Exception:
                     lines = None
                 for text, x, y, w, h in (lines or []):
-                    if (text or '').strip() == '发送':
+                    if (text or '').strip() in ui_names('send'):
                         send = (x, y, w, h)
                         break
                 if send:
@@ -996,7 +1036,7 @@ class WeChatGUI:
             buf = ctypes.create_unicode_buffer(256)
             u.GetWindowTextW(h, buf, 256)
             title = buf.value
-            if title and '聊天记录' in title and frag in title:
+            if title and ui('history') in title and frag in title:
                 found = h
                 return False
             return True
@@ -1288,7 +1328,7 @@ class WeChatGUI:
         last = None
         for _ in range(6):
             try:
-                return ImageGrab.grab(bbox=box) if box else ImageGrab.grab()
+                return ImageGrab.grab(bbox=box, all_screens=True) if box else ImageGrab.grab()
             except Exception as e:
                 last = e
                 time.sleep(0.5)
@@ -1360,7 +1400,10 @@ class WeChatGUI:
                 continue
             if x > name_col_right:                            # 聊天区标题/时间戳
                 continue
-            if any(k in t for k in ('搜索', '聊天', '通讯录')):
+            if current_language() == 'en':
+                if t in (*ui_names('search'), *ui_names('chat_tabs'), *ui_names('contacts_tabs')):
+                    continue
+            elif any(k in t for k in (ui('search'), ui('chat_tabs')[-1], *ui('contacts_tabs'))):
                 continue
             # 纯时间戳/数字碎片（"00：14"、"[999+条]"）不是会话名；
             # 4.2.0 侧栏右缘外的时间标记更容易混进 OCR 结果
@@ -1580,6 +1623,10 @@ class WeChatGUI:
             except Exception as e:
                 self._uia = None
                 wxlog.debug('初始化 UIA 引擎失败：%s', e)
+        if self._uia is None and WxParam.LANGUAGE == 'auto' and ScreenOCR.available():
+            # UIA 不可用时，只从侧栏顶部固定界面文案判断语言。
+            top = self.ocr((0, 0, self.sidebar_right, int(self.render_h * 0.1)))
+            detect_language([text for text, *_ in top])
         return self._uia
 
     def _window_kind(self, uia) -> str:
@@ -1607,6 +1654,11 @@ class WeChatGUI:
                 return True
         if kind in ('chat', 'history'):
             return False
+        if not ScreenOCR.available():
+            wxlog.warning('UIA 未能确认目标会话，OCR 已关闭，停止会话定位')
+            return False
+        if is_filehelper(name):
+            name = ui('filehelper')
         if not self.ensure_visible():
             wxlog.warning('无法将微信窗口置于前台，尝试继续操作')
         # 优先：右侧面板当前已打开目标会话 → 直接成功
@@ -1779,19 +1831,19 @@ class WeChatGUI:
                 tt = (t.strip() or '')
                 if not tt:
                     continue
-                if tt == '群聊':
+                if tt in ui_names('groups'):
                     group_section = True
                     continue
-                if tt.startswith('聊天记录') or tt.startswith('查看全部'):
+                if tt.startswith((ui('history'), ui('view_all'))):
                     break
                 if group_section:
                     continue
                 # 跳过“搜索/网络/搜一搜”等节标题与提示行
-                if (tt.startswith('搜索') or tt.startswith('搜一搜')
-                        or '网络' in tt or '暂无' in tt):
+                if (tt.startswith((ui('search'), ui('web_search')))
+                        or ui('network') in tt or ui('no_results') in tt):
                     continue
                 # 群聊成员预览行，跳过以免误点群聊
-                if '包含' in tt or tt.endswith('群') or tt.endswith('群聊'):
+                if ui('contains') in tt or tt.endswith(ui('group_suffixes')):
                     continue
                 if frag in tt:
                     px, py = rhythm.point((self.origin_x + x, self.origin_y + y,
@@ -2274,6 +2326,8 @@ class WeChatGUI:
         「没发出去」。所以先按通讯录解析一遍，再把原名留在后面兜底。
         水位和回读必须走同一个口径，否则两边量的不是同一个会话。
         """
+        if is_filehelper(who):
+            return ['filehelper']
         try:
             db = self._get_db()
             if not who:
@@ -2785,14 +2839,14 @@ class WeChatGUI:
         item = None
         if uia is not None and uia._win is not None:
             if int(uia._win.NativeWindowHandle) == self.main_hwnd:
-                item = uia._uia_find_menu_item('引用')
+                item = uia._uia_find_menu_item(ui('quote'))
         if item is not None:
             if not uia._uia_click_menu_item(item):
                 return WxResponse.failure('点击「引用」菜单项失败')
         else:
             menu = self.ocr((self.right_pane_left, max(80, pt[1] - 200), self.render_w, self.render_h))
             # 只接受菜单文字本身，正文中含「引用」不能当作菜单项。
-            matches = [(x, yy, x + w, yy + h) for t, x, yy, w, h in menu if t.strip() == '引用']
+            matches = [(x, yy, x + w, yy + h) for t, x, yy, w, h in menu if t.strip() in ui_names('quote')]
             if len(matches) != 1:
                 return WxResponse.failure('未唯一定位到「引用」菜单项')
             click_pt = rhythm.point(matches[0])

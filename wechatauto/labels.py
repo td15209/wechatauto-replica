@@ -54,6 +54,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from wechatauto import rhythm
 from wechatauto.logger import wxlog
+from wechatauto.languages import UI_PROFILES, ui, ui_names
 
 try:
     import win32gui
@@ -64,41 +65,42 @@ except ImportError:
 # 实测锚点（微信 4.1.15.13；类名/文案逐条来自 label_probe\\ 里的树快照）
 # ---------------------------------------------------------------------------
 QT_SHELL_CLS = "Qt51514QWindowIcon"
-CONTACTS_TAB = ("通讯录",)
+# 兼容旧脚本的简中文案常量；界面操作使用当前语言配置。
+CONTACTS_TAB = UI_PROFILES["cn"]["contacts_tabs"]
 TAB_ITEM_CLS = "mmui::XTabBarItem"
 MAIN_MGR_ROW_CLS = "mmui::ContactsCellMangerBtnView"   # 通讯录页第一行，Name 为空
-MGR_TITLE = "通讯录管理"
+MGR_TITLE = UI_PROFILES["cn"]["manager_title"]
 MGR_WIN_CLS = "mmui::ContactsManagerWindow"
-PICKER_TITLE = "微信添加成员"
+PICKER_TITLE = UI_PROFILES["cn"]["picker_title"]
 MENU_TITLE = "Weixin"                                   # 右键菜单那种小窗
 
 LABEL_ROW_CLS = "mmui::ContactsManagerControlLabelCell"   # name='同学(63)'
 CREATE_ROW_CLS = "mmui::ContactsManagerControlCreateLabelCell"
 FOLDER_ROW_CLS = "mmui::ContactsManagerControlFolderCell"   # '朋友权限' / '标签' / '最近群聊'
-GROUP_FOLDER = "标签"        # 折叠时整组标签行（含「新建标签」）都不在树里
+GROUP_FOLDER = UI_PROFILES["cn"]["tags"]        # 折叠时整组标签行（含「新建标签」）都不在树里
 DETAIL_CELL_CLS = "mmui::ContactsManagerDetailCell"       # name='昵称  标签'
 DETAIL_LIST_CLS = "mmui::ContactsManagerDetailView"
-DETAIL_EMPTY_TEXT = "当前标签暂无成员"
+DETAIL_EMPTY_TEXT = UI_PROFILES["cn"]["empty_tag"]
 DETAIL_HEADER_CLS = "mmui::ContactsManagerHBoxlayoutClickArea"
 PICKER_ROW_CLS = "mmui::SPSelectionContactRow"            # CheckBoxControl
 # 在选择框里**搜过之后**，结果行换了个类名（实测 4.1.15.13：容器也从
 # StickyHeaderRecyclerListView 变成 SearchContactView/XTableView）
 PICKER_SEARCH_ROW_CLS = "mmui::SearchContactCellView"
-PICKER_CLEAR = "清空"
-PICKER_LIST_NAME = "请勾选需要添加的联系人"
-SEARCH_BOX_NAME = "搜索"
-SELECTED_RE = re.compile(r"已选择\s*(\d+)\s*个?人?")
+PICKER_CLEAR = UI_PROFILES["cn"]["clear"]
+PICKER_LIST_NAME = UI_PROFILES["cn"]["picker_list"]
+SEARCH_BOX_NAME = UI_PROFILES["cn"]["search"]
+SELECTED_RE = UI_PROFILES["cn"]["selected_count"]
 LABEL_ROW_RE = re.compile(r"^(?P<name>.*)\((?P<count>\d+)\)$")
 
-MENU_ADD = "添加成员"
-MENU_RENAME = "修改标签名"
-MENU_DELETE = "删除标签"
-BTN_DONE = "完成"
-BTN_CANCEL = "取消"
-BTN_CONFIRM_DELETE = "删除"
-BTN_REMOVE_MEMBER = "移出标签"
-BTN_SET_LABEL = "设置标签"
-BTN_UNCHECK = "取消选择"
+MENU_ADD = UI_PROFILES["cn"]["add_members"]
+MENU_RENAME = UI_PROFILES["cn"]["rename_tag"]
+MENU_DELETE = UI_PROFILES["cn"]["delete_tag"]
+BTN_DONE = UI_PROFILES["cn"]["done"]
+BTN_CANCEL = UI_PROFILES["cn"]["cancel"]
+BTN_CONFIRM_DELETE = UI_PROFILES["cn"]["delete"]
+BTN_REMOVE_MEMBER = UI_PROFILES["cn"]["remove_from_tag"]
+BTN_SET_LABEL = UI_PROFILES["cn"]["set_tags"]
+BTN_UNCHECK = UI_PROFILES["cn"]["deselect"]
 CHECKBOX_INSET_PX = 70        # 转发选择框行左缘的固定复选框锚点
 
 VK_CONTROL, VK_V, VK_RETURN = 0x11, 0x56, 0x0D
@@ -246,6 +248,14 @@ class LabelOps:
 
     def _top(self, title: str) -> int:
         _, windows = self._account_windows()
+        for key in ("main_title", "manager_title", "picker_title", "forward_title"):
+            if any(title == profile[key] for profile in UI_PROFILES.values()):
+                candidates = ui_names("main_titles" if key == "main_title" else key)
+                for candidate in candidates:
+                    hwnd = self._titled_window(windows, candidate)
+                    if hwnd:
+                        return hwnd
+                return 0
         return self._titled_window(windows, title)
 
     def _control(self, hwnd: int):
@@ -410,7 +420,7 @@ class LabelOps:
         把它们当主窗子树来找，是这一类「点了没反应」的共同根因。
         """
         anchor, windows = self._account_windows()
-        keep = {anchor, self._titled_window(windows, MGR_TITLE)}
+        keep = {anchor, self._titled_window(windows, ui("manager_title"))}
         out: List[Tuple[int, object]] = []
         for h in windows:
             if h in keep:
@@ -430,18 +440,18 @@ class LabelOps:
         于是管理窗里被它盖住的那一片一律点不到。实测就是这么把「移出成员」
         变成 ``occluded`` 的。取消一个没提交的选择框没有副作用。
         """
-        ph, picker = self._root(PICKER_TITLE)
+        ph, picker = self._root(ui("picker_title"))
         if picker is None:
             return False
-        cancel = self._find(picker, (BTN_CANCEL,), contains=False)
+        cancel = self._find(picker, ui_names("cancel"), contains=False)
         if cancel is not None:
             # 这里要抬窗：它是个正常窗口（不像右键菜单那样一失焦就关），
             # 而压在它上面的可能还有图片预览窗——不抬就永远取消不掉。
             self._click(ph, cancel, raise_it=True)
         time.sleep(0.6)
-        gone = not self._top(PICKER_TITLE)
+        gone = not self._top(ui("picker_title"))
         if gone:
-            wxlog.info("关掉了残留的「%s」窗口", PICKER_TITLE)
+            wxlog.info("关掉了残留的「%s」窗口", ui("picker_title"))
         return gone
 
     # ---------------------------------------------------------------- 进窗口
@@ -453,9 +463,9 @@ class LabelOps:
         if not uia.ensure_materialized():
             return _result(False, "tree-cold：UIA 树没物化（无障碍闸门未热激活）")
         hwnd = uia._win.NativeWindowHandle
-        tab = self._find(uia._win, CONTACTS_TAB, cls=TAB_ITEM_CLS, contains=False)
+        tab = self._find(uia._win, ui_names("contacts_tabs"), cls=TAB_ITEM_CLS, contains=False)
         if tab is None:
-            tab = self._find(uia._win, CONTACTS_TAB, contains=False)
+            tab = self._find(uia._win, ui_names("contacts_tabs"), contains=False)
         if tab is None:
             return _result(False, "no-tab：导航栏里找不到「通讯录」",
                            names=self._names(uia._win))
@@ -479,26 +489,29 @@ class LabelOps:
 
     def open_manager(self) -> Dict:
         """打开（或复用）「通讯录管理」独立窗口，返回 (hwnd, 控件) 在 data 里。"""
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         if win is None:
             nav = self.open_contacts_tab()
             if not nav["ok"]:
                 return nav
-            hwnd, win = self._root(MGR_TITLE)
+            hwnd, win = self._root(ui("manager_title"))
         if win is None:
             main = self.uia._win
             row = self._wait_class(MAIN_MGR_ROW_CLS, root=main)
             if row is None:
                 return _result(False, "no-manager-row：通讯录页里没有那一行入口",
                                names=self._names(main) if main else [])
-            r = self._click(main.NativeWindowHandle, row)
+            # 4.2.0 管理入口这一行底部留白不响应点击，落在行中心的实际按钮内。
+            rect = row.BoundingRectangle
+            center = ((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            r = self._click(main.NativeWindowHandle, row, at=center)
             if not r["ok"]:
                 return r
-            hwnd, win = self._wait_window(MGR_TITLE)
+            hwnd, win = self._wait_window(ui("manager_title"))
         if win is None:
             return _result(False, "no-manager-win：点了入口但「通讯录管理」窗口没出现")
         self.close_stray_picker()
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         # 窗口出现了 ≠ 左栏画出来了：实测刚点开的那一会儿左栏还是空的，读早了就
         # 是「一个标签都没有」——和之前右栏晚画是同一类坑。等到看见标签行、或者
         # 至少看见「新建标签」那一格（它俩有一个就证明这栏真的画过了）为止。
@@ -509,13 +522,13 @@ class LabelOps:
             if self._find(win, (), cls=CREATE_ROW_CLS) is not None:
                 break
             time.sleep(0.4)
-            hwnd, win = self._root(MGR_TITLE)
+            hwnd, win = self._root(ui("manager_title"))
             if win is None:
                 return _result(False, "no-manager-win：管理窗中途没了")
         ex = self.ensure_labels_open(hwnd, win)
         if not ex["ok"]:
             return ex
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         if not self._rows(win, LABEL_ROW_CLS) and \
                 self._find(win, (), cls=CREATE_ROW_CLS) is None:
             return _result(False, "manager-empty：管理窗开了但左栏没渲染",
@@ -533,31 +546,31 @@ class LabelOps:
         再点一次**不会**把它收起（实测），所以这个动作重复跑是安全的。
         """
         if win is None:
-            hwnd, win = self._root(MGR_TITLE)
+            hwnd, win = self._root(ui("manager_title"))
         if win is None:
             return _result(False, "no-manager-win：管理窗不在")
         if self._find(win, (), cls=CREATE_ROW_CLS) is not None or \
                 self._rows(win, LABEL_ROW_CLS):
             return _result(True, "already")
-        folder = self._find(win, (GROUP_FOLDER,), cls=FOLDER_ROW_CLS, contains=False)
+        folder = self._find(win, ui_names("tags"), cls=FOLDER_ROW_CLS, contains=False)
         if folder is None:
-            return _result(False, "no-folder：左栏找不到「%s」分组行" % GROUP_FOLDER,
+            return _result(False, "no-folder：左栏找不到「%s」分组行" % ui("tags"),
                            names=self._names(win))
         if not hwnd:
-            hwnd, _w = self._root(MGR_TITLE)
+            hwnd, _w = self._root(ui("manager_title"))
         rhythm.gate("label")
         r = self._click(hwnd, folder)
         if not r["ok"]:
             return r
         deadline = time.time() + 3.0
         while time.time() < deadline:
-            _h, win = self._root(MGR_TITLE)
+            _h, win = self._root(ui("manager_title"))
             if win is not None and (self._find(win, (), cls=CREATE_ROW_CLS) is not None
                                     or self._rows(win, LABEL_ROW_CLS)):
                 return _result(True, "expanded")
             time.sleep(0.4)
         return _result(False, "not-expanded：点了「%s」分组，那一组还是没出来"
-                       % GROUP_FOLDER)
+                       % ui("tags"))
 
     # -------------------------------------------------------------------- 读
     def _label_cells(self, win=None) -> List[Dict]:
@@ -569,7 +582,7 @@ class LabelOps:
         ``未命名(0)``）。所以这里不做任何过滤。
         """
         if win is None:
-            _h, win = self._root(MGR_TITLE)
+            _h, win = self._root(ui("manager_title"))
         if win is None:
             return []
         out: List[Dict] = []
@@ -592,7 +605,7 @@ class LabelOps:
         也不算，过滤条件都在这层，:meth:`_label_cells` 是不带滤镜的原始行。
         """
         return [r for r in self._label_cells(win)
-                if r["name"] and r["name"] != "无标签" and r["count"] is not None]
+                if r["name"] and r["name"] not in ui_names("no_tag") and r["count"] is not None]
 
     def find_label(self, name: str, win=None) -> Optional[Dict]:
         for row in self.label_rows(win):
@@ -637,7 +650,7 @@ class LabelOps:
         if not r["ok"]:
             return r
         time.sleep(1.2)
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         members = []
         for cell in self._rows(win, DETAIL_CELL_CLS):
             nm = (cell.Name or "").strip()
@@ -666,7 +679,7 @@ class LabelOps:
         if btn is None:
             # 折叠着就点一下分组标题（实测：折叠时这一行整组都不在树里），再等一次
             ex = self.ensure_labels_open(hwnd, win)
-            hwnd, win = self._root(MGR_TITLE)
+            hwnd, win = self._root(ui("manager_title"))
             btn = self._wait_class(CREATE_ROW_CLS, root=win)
             if btn is None:
                 return _result(False, "no-create：找不到「新建标签」那一行（%s）"
@@ -686,7 +699,7 @@ class LabelOps:
         new_row = None
         deadline = time.time() + 3.0
         while time.time() < deadline:
-            hwnd, win = self._root(MGR_TITLE)
+            hwnd, win = self._root(ui("manager_title"))
             fresh = [c for c in self._label_cells(win) if (c["name"], c["top"]) not in before]
             if fresh:
                 # 新行是插在「新建标签」原来那个位置上的（实测：它把入口往下顶了一格）
@@ -717,7 +730,7 @@ class LabelOps:
                        label=name, menu_reason=renamed["reason"])
 
     def _label_exists(self, name: str) -> bool:
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         return self.find_label(name, win) is not None
 
     def _commit_name(self, new_name: str) -> None:
@@ -731,14 +744,14 @@ class LabelOps:
 
     def _rename(self, row, new_name: str) -> Dict:
         """行内改名：右键 →「修改标签名」→ 剪贴板粘贴 → 回车。"""
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         cell = row["cell"] if isinstance(row, dict) else row
-        menu, mhwnd = self._open_menu(hwnd, cell, want=MENU_RENAME)
+        menu, mhwnd = self._open_menu(hwnd, cell, want=ui("rename_tag"))
         if menu is None:
-            return _result(False, "no-menu：右键没出菜单或菜单里没有「%s」" % MENU_RENAME)
-        item = self._find(menu, (MENU_RENAME,), contains=False)
+            return _result(False, "no-menu：右键没出菜单或菜单里没有「%s」" % ui("rename_tag"))
+        item = self._find(menu, ui_names("rename_tag"), contains=False)
         if item is None:
-            return _result(False, "no-rename-item：菜单里没有「%s」" % MENU_RENAME)
+            return _result(False, "no-rename-item：菜单里没有「%s」" % ui("rename_tag"))
         from wechatauto.uia_driver import WeChatUIA
         WeChatUIA._clip_set(new_name)
         r = self._click(mhwnd, item, raise_it=False)
@@ -766,7 +779,7 @@ class LabelOps:
         r = self._rename(row, new)
         if not r["ok"]:
             return r
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         if self.find_label(new, win) is None:
             return _result(False, "not-renamed：改名没生效", label=old)
         return _result(True, "ok", label=new)
@@ -781,26 +794,26 @@ class LabelOps:
         if row is None:
             return _result(False, "no-label：没有标签「%s」" % name, label=name)
         rhythm.gate("label")
-        menu, mhwnd = self._open_menu(op["hwnd"], row["cell"], want=MENU_DELETE)
+        menu, mhwnd = self._open_menu(op["hwnd"], row["cell"], want=ui("delete_tag"))
         if menu is None:
-            return _result(False, "no-menu：右键标签行没弹出菜单（或菜单里没有「%s」）" % MENU_DELETE)
-        item = self._find(menu, (MENU_DELETE,), contains=False)
+            return _result(False, "no-menu：右键标签行没弹出菜单（或菜单里没有「%s」）" % ui("delete_tag"))
+        item = self._find(menu, ui_names("delete_tag"), contains=False)
         if item is None:
-            return _result(False, "no-delete-item：菜单里没有「%s」" % MENU_DELETE)
+            return _result(False, "no-delete-item：菜单里没有「%s」" % ui("delete_tag"))
         r = self._click(mhwnd, item, raise_it=False)
         if not r["ok"]:
             return r
         time.sleep(1.0)
         # 确认框是又一个独立小窗：XOutlineButton「删除」/「取消」
-        hwnd, win = self._root(MGR_TITLE)
-        confirm, chwnd = self._find_in_popups((BTN_CONFIRM_DELETE,), also=win,
+        hwnd, win = self._root(ui("manager_title"))
+        confirm, chwnd = self._find_in_popups(ui_names("delete"), also=win,
                                               also_hwnd=hwnd)
         if confirm is not None:
             r = self._click(chwnd, confirm, raise_it=False)
             if not r["ok"]:
                 return r
             time.sleep(1.0)
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         if self.find_label(name, win) is not None:
             return _result(False, "still-there：确认之后标签还在", label=name)
         return _result(True, "ok", label=name)
@@ -880,30 +893,35 @@ class LabelOps:
                 return _result(False, "no-label：标签「%s」拿不到" % label, label=label)
         rhythm.gate("label")
         count_before = row["count"]
-        menu, mhwnd = self._open_menu(op["hwnd"], row["cell"], want=MENU_ADD)
-        item = self._find(menu, (MENU_ADD,), contains=False) if menu else None
+        menu, mhwnd = self._open_menu(op["hwnd"], row["cell"], want=ui("add_members"))
+        item = self._find(menu, ui_names("add_members"), contains=False) if menu else None
         if item is None:
-            return _result(False, "no-add-item：菜单里没有「%s」" % MENU_ADD)
+            return _result(False, "no-add-item：菜单里没有「%s」" % ui("add_members"))
         r = self._click(mhwnd, item, raise_it=False)
         if not r["ok"]:
             return r
-        ph, picker = self._wait_window(PICKER_TITLE)
+        ph, picker = self._wait_window(ui("picker_title"))
         if picker is None:
-            return _result(False, "no-picker：「%s」窗口没出现" % PICKER_TITLE,
+            return _result(False, "no-picker：「%s」窗口没出现" % ui("picker_title"),
                            label=label)
         self._searched = None
         picked, missing = [], []
         for nm in names:
             got = self._pick_one(ph, picker, nm)
             (picked if got else missing).append(nm)
-            hwnd, picker = self._root(PICKER_TITLE)
+            hwnd, picker = self._root(ui("picker_title"))
         sel = self._selected_count(picker)
-        done = self._find(picker, (BTN_DONE,), contains=False)
+        # SessionPickerWindow 的英文确认按钮实际为 Finish，与普通完成按钮不同。
+        done = self._find(picker, ui_names("picker_confirm"), contains=False)
         if done is None:
-            return _result(False, "no-done：选择框里没有「%s」按钮" % BTN_DONE,
+            from wechatauto.uia_driver import _find_by, _aid_hit
+            done = _find_by(picker, lambda c: c.ControlTypeName == "ButtonControl"
+                            and _aid_hit(c.AutomationId or "", ("confirm_btn",)))
+        if done is None:
+            return _result(False, "no-done：选择框里没有「%s」按钮" % ui("picker_confirm"),
                            label=label, picked=picked, missing=missing)
         if not picked:
-            self._click(ph, self._find(picker, (BTN_CANCEL,), contains=False) or done)
+            self._click(ph, self._find(picker, ui_names("cancel"), contains=False) or done)
             return _result(False, "no-member：一个都没勾上（名字要和界面显示一致，"
                                   "备注/昵称都行）", label=label, missing=missing)
         r = self._click(ph, done)
@@ -937,7 +955,7 @@ class LabelOps:
             row = self._find(picker, (name,), cls=cls, contains=False)
             if row is not None:
                 return bool(self._click(ph, row)["ok"])
-        box = self._find(picker, (SEARCH_BOX_NAME,), contains=False)
+        box = self._find(picker, ui_names("search"), contains=False)
         if box is None:
             return False
         if not self.uia._set_text(box, name):
@@ -945,7 +963,7 @@ class LabelOps:
         self._searched = name
         deadline = time.time() + 3.0
         while time.time() < deadline:
-            ph, picker2 = self._root(PICKER_TITLE)
+            ph, picker2 = self._root(ui("picker_title"))
             picker2 = picker2 or picker
             for cls in (PICKER_SEARCH_ROW_CLS, PICKER_ROW_CLS):
                 row = self._find(picker2, (name,), cls=cls, contains=False)
@@ -964,11 +982,11 @@ class LabelOps:
         if not self._searched:
             return
         self._searched = None
-        btn = self._find(picker, (PICKER_CLEAR,), contains=False)
+        btn = self._find(picker, ui_names("clear"), contains=False)
         if btn is not None:
             self._click(ph, btn)
             return
-        box = self._find(picker, (SEARCH_BOX_NAME,), contains=False)
+        box = self._find(picker, ui_names("search"), contains=False)
         if box is not None:
             self.uia._set_text(box, "")
             time.sleep(0.5)
@@ -982,12 +1000,12 @@ class LabelOps:
             if control is None or depth > 30:
                 continue
             try:
-                match = SELECTED_RE.search((control.Name or "").strip())
+                match = ui("selected_count").search((control.Name or "").strip())
                 if match:
-                    counts.add(int(match.group(1)))
+                    counts.add(int(next(group for group in match.groups() if group is not None)))
                 children = list(control.GetChildren())
                 for index, child in enumerate(children[:-1]):
-                    if (child.Name or "").strip() != "已选择":
+                    if (child.Name or "").strip() not in ui_names("selected"):
                         continue
                     number = children[index + 1]
                     text = (number.Name or "").strip()
@@ -1003,7 +1021,7 @@ class LabelOps:
         """选择框不进 UIA，用行左界和昵称列左界之间的选择列定位，避免点到头像。"""
         try:
             headers = [header for header in self._rows(win, DETAIL_HEADER_CLS)
-                       if (header.Name or "").strip() == "昵称"]
+                       if (header.Name or "").strip() in ui_names("nickname")]
             if len(headers) != 1:
                 return None
             row = cell.BoundingRectangle
@@ -1042,10 +1060,10 @@ class LabelOps:
         if not r["ok"]:
             return r
         time.sleep(1.2)
-        ph, win = self._root(MGR_TITLE)
+        ph, win = self._root(ui("manager_title"))
         selected = self._selected_count(win)
         if selected not in (None, 0) or (selected is None and self._find(
-                win, (BTN_REMOVE_MEMBER,), contains=False) is not None):
+                win, ui_names("remove_from_tag"), contains=False) is not None):
             return _result(False, "selection-not-empty：已有选择或选择人数读不到，不移出",
                            label=label, selected=selected)
         selected = 0
@@ -1069,7 +1087,7 @@ class LabelOps:
                 return dict(got, label=label, clicked=clicked, missing=missing, member=nm)
             deadline = time.monotonic() + self.appear_timeout
             while True:
-                ph, win = self._root(MGR_TITLE)
+                ph, win = self._root(ui("manager_title"))
                 actual = self._selected_count(win)
                 if actual == selected + 1:
                     selected = actual
@@ -1084,16 +1102,16 @@ class LabelOps:
             return _result(False, "no-member：一个都没勾上（成员只列可视区，"
                                   "或者名字和显示名不一致）", label=label,
                            missing=missing)
-        bar = self._find(win, (BTN_REMOVE_MEMBER,), contains=False)
+        bar = self._find(win, ui_names("remove_from_tag"), contains=False)
         if bar is None:
             return _result(False, "no-bar：底部没浮出「%s」（选中态没进去？）"
-                           % BTN_REMOVE_MEMBER, label=label, clicked=clicked,
+                           % ui("remove_from_tag"), label=label, clicked=clicked,
                            missing=missing, names=self._names(win))
         r = self._click(ph, bar)
         if not r["ok"]:
             return r
         time.sleep(1.5)
-        ph, win = self._root(MGR_TITLE)
+        ph, win = self._root(ui("manager_title"))
         now = self.find_label(label, win)
         count_after = now["count"] if now else None
         if count_after is None or count_after >= count_before:
@@ -1136,12 +1154,12 @@ class LabelOps:
         # 左栏先画、右栏后画：刚点开时读一次往往是空的，读早了会误报「没成员」。
         deadline = time.time() + self.appear_timeout
         while time.time() < deadline:
-            _h, win = self._root(MGR_TITLE)
+            _h, win = self._root(ui("manager_title"))
             if win is not None:
                 if self._rows(win, DETAIL_CELL_CLS):
                     break
                 # 4.2.0.53 的空标签只有空态文案，没有详情列表容器。
-                empty_text = self._find(win, (DETAIL_EMPTY_TEXT,), contains=False) \
+                empty_text = self._find(win, ui_names("empty_tag"), contains=False) \
                     if row["count"] == 0 else None
                 if empty_text is not None and not getattr(empty_text, "IsOffscreen", False):
                     return _result(True, "bottom", label=label, members=[], count=0,
@@ -1160,7 +1178,7 @@ class LabelOps:
         gapped = False
         prev_page: Optional[List[str]] = None
         while True:
-            _h, win = self._root(MGR_TITLE)
+            _h, win = self._root(ui("manager_title"))
             if win is None:
                 reason = "window-gone"
                 break
@@ -1168,7 +1186,7 @@ class LabelOps:
                     if (c.Name or "").strip()]
             if not page:
                 if not acc:
-                    _h2, w2 = self._root(MGR_TITLE)
+                    _h2, w2 = self._root(ui("manager_title"))
                     if w2 is None or self._find(w2, (), cls=DETAIL_LIST_CLS) is None:
                         reason = "no-list"          # 连列表容器都没有
                         break
@@ -1245,7 +1263,7 @@ class LabelOps:
         moved = 0
         prev: Optional[List[str]] = None
         for _ in range(max_rounds):
-            _h, win = self._root(MGR_TITLE)
+            _h, win = self._root(ui("manager_title"))
             if win is None:
                 break
             page = [(c.Name or "").strip() for c in self._rows(win, DETAIL_CELL_CLS)
@@ -1364,7 +1382,7 @@ class LabelOps:
             out.append(r)
             if not r["ok"]:
                 break
-        hwnd, win = self._root(MGR_TITLE)
+        hwnd, win = self._root(ui("manager_title"))
         if win is not None:
             rows = [{"name": x["name"], "count": x["count"]} for x in self.label_rows(win)]
             out.append(_result(True, "ok", step="label_rows", labels=rows,

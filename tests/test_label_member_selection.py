@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wechatauto.labels import LabelOps
 from wechatauto import labels as labels_module
+from wechatauto.param import WxParam
 
 
 HEADER_CLASS = "mmui::ContactsManagerHBoxlayoutClickArea"
@@ -180,6 +181,11 @@ class SelectionCountTests(unittest.TestCase):
     def test_combined_picker_text_still_works(self):
         root = Node(children=[Node("已选择 3 个联系人")])
         self.assertEqual(self.ops._selected_count(root), 3)
+
+    def test_english_picker_count_uses_client_wording(self):
+        root = Node(children=[Node("3 contact(s) selected")])
+        with patch.object(WxParam, 'LANGUAGE', 'en'):
+            self.assertEqual(self.ops._selected_count(root), 3)
 
     def test_manager_split_label_and_button_are_read_together(self):
         for number in ("0", "1", "12"):

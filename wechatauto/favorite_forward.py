@@ -34,16 +34,17 @@ import time
 from typing import Dict, List, Optional, Sequence
 
 from wechatauto import rhythm
-from wechatauto.forward import ForwardOps, MENU_FORWARD
+from wechatauto.forward import ForwardOps
 from wechatauto.forward import _result
 from wechatauto.labels import TAB_ITEM_CLS, MENU_TITLE
 from wechatauto.logger import wxlog
+from wechatauto.languages import UI_PROFILES, ui, ui_names
 
-FAV_TAB_NAME = "收藏"
+FAV_TAB_NAME = UI_PROFILES["cn"]["favorites"]
 FAV_LIST_AID = "fav_detail_list"
 FAV_CATEGORY_AID = "fav_category_list"
 FAV_ROW_CLS = "mmui::XTableCell"
-FAV_SEARCH_NAME = "搜索"
+FAV_SEARCH_NAME = UI_PROFILES["cn"]["search"]
 
 # 收藏页第一条常常被页头压住一部分（矩形 top < 列表容器 top），右键点不进去；
 # 判「矩形完整露出」用它：行顶不能高过列表容器顶太多。
@@ -71,7 +72,7 @@ class FavoriteOps(ForwardOps):
         if bar is None:
             return None
         return _find_by(bar, lambda c: (c.ClassName or "") == TAB_ITEM_CLS
-                        and (c.Name or "").strip() == FAV_TAB_NAME, max_depth=6)
+                        and (c.Name or "").strip() in ui_names("favorites"), max_depth=6)
 
     def _fav_detail_list(self, win=None):
         """右栏收藏条目列表（aid=fav_detail_list）。"""
@@ -96,7 +97,7 @@ class FavoriteOps(ForwardOps):
             return _result(True, "already")
         tab = self._fav_tab()
         if tab is None:
-            return _result(False, "no-tab：导航栏里找不到「%s」" % FAV_TAB_NAME)
+            return _result(False, "no-tab：导航栏里找不到「%s」" % ui("favorites"))
         hwnd = uia._win.NativeWindowHandle
         for attempt in (1, 2):
             r = self._click(hwnd, tab)
@@ -107,8 +108,8 @@ class FavoriteOps(ForwardOps):
                 rhythm.nap(0.35)
                 if self._fav_detail_list() is not None:
                     return _result(True, "ok", attempt=attempt)
-            wxlog.debug("点「%s」第 %d 次后列表还没渲染", FAV_TAB_NAME, attempt)
-        return _result(False, "no-page：点了「%s」但收藏列表没出来" % FAV_TAB_NAME)
+            wxlog.debug("点「%s」第 %d 次后列表还没渲染", ui("favorites"), attempt)
+        return _result(False, "no-page：点了「%s」但收藏列表没出来" % ui("favorites"))
 
     # ---------------------------------------------------------------- 条目行
     def fav_rows(self, win=None) -> List:
@@ -190,20 +191,20 @@ class FavoriteOps(ForwardOps):
         self.uia._right_click()
         rhythm.nap(1.2)
 
-        item = self._menu_item_anywhere(MENU_FORWARD)
+        item = self._menu_item_anywhere(ui("forward"))
         if item is None:
             return _result(False, "no-forward-item：右键菜单里没有「%s...」"
-                           % MENU_FORWARD, point=(x, y))
+                           % ui("forward"), point=(x, y))
         try:
             mr = item.BoundingRectangle
         except Exception:
             return _result(False, "no-rect：菜单项矩形读不到")
         self.uia._click_at(int((mr.left + mr.right) // 2),
                            int((mr.top + mr.bottom) // 2))
-        h, win = self._wait_window("微信发送给")
+        h, win = self._wait_window(ui("forward_title"))
         if win is None:
             return _result(False, "no-picker：点了「%s...」但「微信发送给」窗口没出现"
-                           % MENU_FORWARD)
+                           % ui("forward"))
         return _result(True, "ok", hwnd=h, win=win, point=(x, y))
 
     def _menu_item_anywhere(self, want: str):
