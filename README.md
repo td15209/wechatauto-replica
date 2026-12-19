@@ -17,7 +17,7 @@
 
 Automate the **WeChat 4.x Windows desktop client** (not the web version): read messages, listen in real time, download media, export full history, read Moments (朋友圈), and send messages — by driving the local client directly.
 
-> **Current version:** 1.3.0.9 · Windows 10/11 · Python 3.9+ (verified on 3.12) · WeChat **4.1.12+** (verified on 4.1.15.13 / 4.2.0.13 / 4.2.0.53 / 4.2.1.11 / 4.2.1.52)
+> **Current version:** 1.3.0.11 · Windows 10/11 · Python 3.9+ (verified on 3.12) · WeChat **4.1.12+** (verified on 4.1.15.13 / 4.2.0.13 / 4.2.0.53 / 4.2.1.11 / 4.2.1.52)
 >
 > **Why this project exists:** the classic [wxauto](https://github.com/cluic/wxauto) relies on the UI Automation tree, which WeChat 4.x broke with self-drawn rendering (no accessibility nodes). wechatauto-replica is a drop-in-style replacement: messages are read through **local database decryption** (SQLCipher 4), and sending uses a **UIA + OCR hybrid** driver that auto-falls back between engines.
 
@@ -259,6 +259,19 @@ Three real technical routes: **read** = decrypt local SQLite/SQLCipher files (`R
 
 ## 📝 Changelog
 
+
+### v1.3.0.11 (2026-12-18)
+
+- **Merge community PR #75 (thanks @cndyx): fix `ChatWindow()` double-click interval causing standalone windows to occasionally fail to open.** The old code ran two full `_click_at` calls; under `natural` the gap between the two button-downs was 430-596 ms, possibly exceeding the local ~500 ms double-click limit. The double-click is now one action with a 100 ms base scaled once by the current rhythm profile (`natural` 100-145 ms, `calm` up to 180 ms, `off` 100 ms); the first hold time counts toward the interval, positioning and transparent-layer handling run once, and existing-window reuse plus the context-menu fallback are kept.
+- Verification: `tests/` 131/131 (5 new double-click timing checks); offline selftest 591/591; the author verified 6 rounds on live WeChat 4.2.1.11 opening and binding the window directly.
+
+### v1.3.0.10 (2026-12-15)
+
+- **Faster image key discovery and downloads (issue #68 follow-up).**
+  - **kvcomm offline derivation**: WeChat writes `key_<code>_*.statistic` files under `%APPDATA%/Tencent/xwechat/net*/kvcomm`; the first numeric segment of the filename is the cfgDword used for the image key. A pure file-reading path (`MD5(str(code)+wxid)[:16]`, validated against a real V2 probe) finds the key in milliseconds without scanning WeChat process memory.
+  - **Cache-first resolution**: explicit key → local cache (`image_keys.json`) → kvcomm/cfgDword derivation → memory scan. Previously every `download_media` call triggered a full memory scan first, and kept re-scanning even after the key was found (measured 201 s first, 94 s second); cache hits now return immediately, and the XOR key is persisted with it. Live measurement: 1.15 s first, 2.90 s second.
+  - **Cache cfgDword**: once found, it is cached on the downloader so each image in the same process does not re-derive.
+- Read-only file access only; no injection and no writes to the WeChat process.
 
 ### v1.3.0.9 (2026-12-13)
 
