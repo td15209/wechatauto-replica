@@ -17,7 +17,7 @@
 
 Automate the **WeChat 4.x Windows desktop client** (not the web version): read messages, listen in real time, download media, export full history, read Moments (朋友圈), and send messages — by driving the local client directly.
 
-> **Current version:** 1.3.0.11 · Windows 10/11 · Python 3.9+ (verified on 3.12) · WeChat **4.1.12+** (verified on 4.1.15.13 / 4.2.0.13 / 4.2.0.53 / 4.2.1.11 / 4.2.1.52)
+> **Current version:** 1.3.0.12 · Windows 10/11 · Python 3.9+ (verified on 3.12) · WeChat **4.1.12+** (verified on 4.1.15.13 / 4.2.0.13 / 4.2.0.53 / 4.2.1.11 / 4.2.1.52)
 >
 > **Why this project exists:** the classic [wxauto](https://github.com/cluic/wxauto) relies on the UI Automation tree, which WeChat 4.x broke with self-drawn rendering (no accessibility nodes). wechatauto-replica is a drop-in-style replacement: messages are read through **local database decryption** (SQLCipher 4), and sending uses a **UIA + OCR hybrid** driver that auto-falls back between engines.
 
@@ -213,7 +213,7 @@ the existing HWND/PID checks; closing the target does not select another account
 
 ## 🧠 How It Works
 
-- **Reading** — WeChat 4.x stores everything in SQLCipher 4 encrypted SQLite databases under `xwechat_files/<wxid>/db_storage/` (`contact.db`, `message_*.db`, `media_0.db`, `sns.db`, …). Each DB has its own 32-byte key living in the Weixin.exe process memory (`com.Tencent.WCDB.Config.Cipher` config objects). The library locates them with a **read-only memory scan**, validates candidates with SQLCipher HMAC rules, decrypts pages to a temp dir and caches the result (first decrypt ~6s, then instant). WAL incremental merging with frame-salt filtering prevents `database disk image is malformed` corruption.
+- **Reading** — WeChat 4.x stores everything in SQLCipher 4 encrypted SQLite databases under `xwechat_files/<wxid>/db_storage/` (`contact.db`, `message_*.db`, `media_0.db`, `sns.db`, …). Each DB has its own 32-byte key living in the Weixin.exe process memory (`com.Tencent.WCDB.Config.Cipher` config objects). The library locates them with a **read-only memory scan**, validates candidates with SQLCipher HMAC rules, decrypts pages to a temp dir and caches the result (first decrypt ~6s, then instant). A WCDB WAL fast path reads `-shm`/cumulative-checksum validated committed frames and patches the cache before checkpoint (falling back to frame-salt-filtered WAL merging / main-only snapshot), so recent messages are visible without waiting for checkpoint and malformed-cache corruption is avoided.
 - **Sending** — WeChat 4.x chat UI is self-drawn (no accessibility nodes), so sending uses a hybrid driver: hot-activate the **Qt accessibility gate** inside Weixin.dll (RVA scan, writes the screen-reader flag) to materialize the `mmui::*` UIA tree — search box, `chat_input_field`, etc. Sending is **UIA-first, coordinate + OCR fallback**: auto-calibrating layout (`~/.wechatauto/layout-<machine>.json`), zoomed OCR (3x) with multi-round voting for rare Chinese characters, clipboard + Ctrl+V input to dodge IME interception.
 - **Media** — image `.dat` files are `[6B sig][4B aes_size][4B xor_size] + AES-ECB + plaintext + xor` chunks. The account-level AES key is transient (only resident in memory while viewing an image); `MediaDownloader` scans for it, validates via JPEG/PNG magic, and **persists it to `image_keys.json`** so later runs need no scanning (or pass `image_key=` explicitly). Voice is plain SILK read from `media_0.db`; files are read from `msg/file/` with original names resolved from `message_resource.db`.
 
@@ -259,6 +259,12 @@ Three real technical routes: **read** = decrypt local SQLite/SQLCipher files (`R
 
 ## 📝 Changelog
 
+
+### v1.3.0.12 (2026-12-20)
+
+- **Merge community PR #76 (thanks @xiaobai383): WCDB -shm-based committed WAL fast path.** WeChat 4.x commits new messages into `-wal` before checkpoint; the old code only merged WAL when decrypting the main DB, so new messages could take ~10s to appear. `wal_fastpath.py` now validates the `-shm` headers and cumulative frame checksums, applies only committed pages before the last commit frame, and patches the decrypted cache incrementally when the WAL only grows; the stamp is v4 (source DB/WAL signature, shm content fingerprint, salt/maxFrame/backfill). Failures fall back to the old `_merge_wal`; the merged result is verified with `PRAGMA quick_check`. Live WeChat 4.2.1.11 inbound latency measured ~11.9s -> 1.5s.
+- **New NOTICE**: the WAL format parsing references Tencent/wcdb under BSD-3-Clause.
+- Verification: `tests/` 160/160 (29 new WAL fast-path tests); offline selftest 591/591.
 
 ### v1.3.0.11 (2026-12-18)
 

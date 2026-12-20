@@ -19,7 +19,7 @@
 本项目复刻上游 wxauto 项目，目标是实现对当前微信 4.x Windows 客户端的自动化
 （读取消息、发送消息、媒体下载、朋友圈），非网页版，直接操作本机客户端。
 
-> 当前版本：1.3.0.11
+> 当前版本：1.3.0.12
 >
 > **兼容范围**：Windows 10/11 ｜ Python 3.9+（已在 3.12 验证）｜ 微信 **4.1.12+**（已在 4.1.15.53 / 4.2.0.11 / 4.2.0.53 验证）
 > （数据库读取路线对微信版本不敏感；坐标+OCR 发送路线依赖 4.1.12+ 自绘渲染
@@ -109,6 +109,12 @@ wx = WeChat(language="en")  # 英文界面
 ---
 
 ## 版本记录
+
+### v1.3.0.12（2026-12-20）
+
+- **合并社区 PR #76（致谢 @xiaobai383）：按 WCDB -shm 语义读取已提交 WAL 快路径。** 微信 4.x 新消息在 checkpoint 之前已提交进 `-wal`，旧实现只在解密时合并 WAL、要等约 10 秒 checkpoint；现在新增 `wal_fastpath.py` 校验 `-shm` 头与 WAL 帧的累计校验和，只应用最后一个 commit 帧之前的已提交页，仅 WAL 追加时在已解密缓存上增量 patch，stamp 升级为 v4（记录源库/WAL 签名、shm 内容指纹与 salt/maxFrame/backfill）。WAL 快路径失败自动回退旧 `_merge_wal`；合并结果经 `PRAGMA quick_check` 校验。真机（4.2.1.11）入站延迟约 11.9s → 1.5s。
+- **新增 NOTICE**：WAL 格式解析参考 Tencent/wcdb 的 BSD-3-Clause 实现。
+- 验证：`tests/` 160/160（新增 29 项 WAL 快路径测试）、离线 selftest 591/591。
 
 ### v1.3.0.11（2026-12-18）
 
@@ -841,18 +847,29 @@ D:\微信文件\xwechat_files\<wxid>_xxxx\db_storage\
   `message_resource.SenderName2Id` 反查微信号）、`server_id`、
   `packed_info_data`（图片/视频 md5）、`sort_seq`。
 
-### 2.4 WAL 增量合并（已修复）
+### 2.4 WAL 快路径与回退合并
 
 微信 `-wal` 是预分配文件：checkpoint 时 WAL 头 salt+1 并清零写游标，但
-**旧世代帧仍留在文件中**。若合并时不过滤帧盐，会把过期页覆盖进主库导致
-`database disk image is malformed`。修复方案：
+**旧世代帧仍留在文件中**。新消息在 checkpoint 之前已经提交进 WAL；只读
+主库要等约 10 秒。现在默认先走 `wal_fastpath.py`（格式依据 Tencent/wcdb
+BSD-3-Clause，见仓库根 `NOTICE`）：
 
-- `_merge_wal` 读取 WAL 头后**仅合并 salt 与当前 WAL 头一致的帧**，
-  旧世代帧直接跳过；
-- 缓存 stamp 加入版本号 `STAMP_VERSION=2`，旧损坏缓存自动强制全量重建；
-- 合并结果用 `PRAGMA integrity_check` 校验，失败自动重试全量重建。
+- 读 `-shm` 的 `salt / maxFrame / backfill`（两份 Header 一致性校验）；
+- 按 WAL 头的本机字节序累计校验和逐帧校验，只应用最后一个
+  `truncate != 0` commit 帧之前的页，未提交尾部丢弃；
+- 页解密后 patch 到已解密缓存；仅 WAL 追加时直接增量 patch 已有缓存，
+  stamp 记录源库/WAL 签名、shm 原始 136 字节内容指纹与
+  salt/maxFrame/backfill/truncate，WAL 重置（salt 换代）触发全量重建；
+- `truncate` 受当前页数/shm 页数/待写页号上界保护（只增不缩）；
+- shm 缺失/损坏、校验失败或快路径 patch 失败时回退旧 `_merge_wal`
+  （salt 过滤 + 最后一个 commit 帧）与仅主库快照；
+- 合法 shm 下扫描成功（含空结果）即视为权威，不再走旧 `_merge_wal`
+  的“异常 WAL 找不到 commit 帧时全合并”兼容分支；
+- 合并结果用 `PRAGMA quick_check` 校验；WCDB 环形 WAL 留下的
+  `Page N: never used` 账目空洞只放行该一种报告。
 
-验证：contact.db 合并后 integrity OK，2354 个联系人全部可查。
+验证：离线 160 项单测通过（含 29 项 WAL 快路径测试）；本机微信 4.2.1.11
+实际 `-shm`/`-wal` 头的 salt 与校验和核对一致。
 
 ### 2.5 媒体存储与解密（图片 v2 格式）
 
